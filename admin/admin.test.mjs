@@ -95,6 +95,43 @@ test('review compares the attached image and draft lines without loading arbitra
  assert.doesNotMatch(form.reviewImage(photo),/<title>/)
  assert.doesNotMatch(form.reviewImage({...photo,src:'https://example.invalid'}),/<img/)
 })
+test('review groups preserve grade, location, provenance and topo dependencies',()=>{
+ const before={...route,grade:'4'}
+ const item={...before,grade:'4+',scale:'A',length:18,lat:30,lon:20,parentId:'b',photos:[]}
+ const draft={item,before,status:'submitted'}
+ const groups=form.reviewGroups(draft)
+ assert.deepEqual(groups.find(g=>g.includes('grade')).sort(),['grade','scale'])
+ assert.deepEqual(groups.find(g=>g.includes('lat')).sort(),['lat','lon'])
+ const proofChange=form.reviewGroups({...draft,item:{...before,length:24,source:'test',proof:'new'}})
+ assert.equal(proofChange.length,1)
+ assert.deepEqual(proofChange[0].sort(),['length','proof','source'])
+ assert.deepEqual(groups.find(g=>g.includes('parentId')).sort(),['parentId','photos'])
+ assert.deepEqual(form.reviewGroups({...draft,status:'approved',approvedFields:['length']}),[['length']])
+ assert.deepEqual(form.reviewGroups({...draft,before:null}),[])
+ assert.deepEqual(form.reviewPreview(draft,['length']),{...before,length:18})
+})
+test('JSON export requires explicit rights along the full chain and consent to what will be downloaded',()=>{
+ const copy=items.map(i=>({...i,rights:{export:true}}))
+ assert.equal(form.exportable(copy[3],items),false)
+ assert.equal(form.exportable(copy[3],copy),true)
+ assert.equal(form.exportable(copy[3],copy.slice(1)),false)
+ assert.equal(form.exportable({...copy[3],rights:{}},copy),false)
+ assert.throws(()=>form.exportText({version:1,items:[{...copy[3],proof:'private'}]},['x']))
+ assert.throws(()=>form.exportText({version:1,items:[{...copy[3],photos:[{}]}]},['x']))
+ assert.throws(()=>form.exportText({version:1,items:[copy[0]]},['x']))
+ const result=form.exportText({version:1,items:[copy[0]]},['a'])
+ assert.equal(JSON.parse(result).items[0].id,'a')
+})
+test('upcoming public payload increments revision and removes restricted coordinates and private evidence',()=>{
+ const next=form.reviewPayload({...route,lat:50.1234,lon:14.1234,visibility:'hidden'})
+ assert.equal(next.revision,4)
+ assert.ok(!('lat' in next || 'lon' in next || 'proof' in next))
+})
+test('public payload applies earlier parent expiry and removes unsupported optional fields',()=>{
+ const next=form.reviewPayload({...route,rights:{...route.rights,export:false},expiresAt:'2040-01-01T00:00:00Z',order:null},[{...rock,expiresAt:'2039-01-01T00:00:00Z'}])
+ assert.equal(next.expiresAt,'2039-01-01T00:00:00.000Z')
+ assert.ok(!('export' in next.rights || 'order' in next))
+})
 test('unsafe text in catalogue does not become markup',()=>{
  assert.equal(form.esc('<"A&B">'), '&lt;&quot;A&amp;B&quot;&gt;')
 })

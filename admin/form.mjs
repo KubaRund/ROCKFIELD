@@ -6,6 +6,72 @@ export const matches = (i,q) => [i.id,i.name,i.source,i.grade,...(i.aliases||[])
 export const changed = (a,b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b)])]
   .filter(key=>key!=='revision' && JSON.stringify(a?.[key] ?? null)!==JSON.stringify(b[key] ?? null))
 
+// Review choices mirror the server. Never split the evidence from the proposed changes.
+const provenance=['source','proof','verified','checkedAt','changedAt','expiresAt','rights']
+const atomic=[['grade','scale','gradeOrder'],['lat','lon','visibility'],['parentId','photos','restrictions']]
+export function reviewGroups(draft){
+  if(!draft.before)return []
+  const fields=changed(draft.before,draft.item)
+  if(!fields.length)return []
+  const allowed=group=>draft.status!=='approved'||group.every(k=>draft.approvedFields?.includes(k))
+  if(fields.some(k=>provenance.includes(k)))return allowed(fields)?[fields]:[]
+  const groups=[]
+  for(const field of fields){
+    if(groups.some(g=>g.includes(field)))continue
+    const keys=atomic.find(g=>g.includes(field))||[field]
+    groups.push(keys.filter(k=>fields.includes(k)))
+  }
+  return groups.filter(allowed)
+}
+export function reviewPreview(draft,fields){
+  if(!draft.before)return draft.item
+  const preview=structuredClone(draft.before)
+  for(const key of fields)preview[key]=draft.item[key]
+  return preview
+}
+
+export function reviewPayload(item,items=[]){
+  const copy=structuredClone(item)
+  copy.revision+=1
+  delete copy.proof
+  let node=item,end=Infinity
+  for(let n=0;n<4&&node;n++){
+    if(node.expiresAt)end=Math.min(end,Date.parse(node.expiresAt))
+    node=items.find(i=>i.id===node.parentId)
+  }
+  if(Number.isFinite(end))copy.expiresAt=new Date(end).toISOString()
+  if(end<=Date.now()){
+    for(const k of ['photos','lat','lon','access','approach','descent','protection','description'])delete copy[k]
+    copy.restrictions=(copy.restrictions||[]).map(r=>({...r,verified:false}))
+  }
+  if(copy.rights.export===false)delete copy.rights.export
+  for(const key of ['surface','inclination','width','terrain','routeType','order'])if(copy[key]==null)delete copy[key]
+  if(copy.visibility==='approximate'&&Number.isFinite(copy.lat)){
+    copy.lat=Number(copy.lat.toFixed(2))
+    copy.lon=Number(copy.lon.toFixed(2))
+  }else if(copy.visibility!=='exact'){
+    delete copy.lat
+    delete copy.lon
+  }
+  delete copy.photos
+  return copy
+}
+export function exportable(item,items){
+  let node=item
+  for(let n=0;n<4;n++){
+    if(node?.rights?.export!==true)return false
+    if(!node.parentId)return node.kind==='area'
+    node=items.find(i=>i.id===node.parentId)
+  }
+  return false
+}
+export function exportText({version,items},ids){
+  if(!Number.isSafeInteger(version)||!Array.isArray(items)||!items.length||
+    items.some(i=>!ids.includes(i.id)||i.rights?.export!==true||i.proof!=null||i.photos?.length))
+    throw Error('Export je prázdný nebo obsahuje nepovolený výstup. Zkontrolujte oprávnění.')
+  return JSON.stringify({version,items},null,2)
+}
+
 export function branch(items,id) {
   if(!id) return items
   const allowed=new Set([id])

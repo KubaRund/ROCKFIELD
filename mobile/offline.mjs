@@ -27,6 +27,35 @@ export async function verifyPhoto(p,src){
 }
 const parents={sector:'area',rock:'sector',route:'rock'}
 
+// Links are a complete replacement on every poll, including a zero-row delta.
+// Validate the graph independently of the records. Never rewrite a foreign key.
+function checkedLinks(items,links){
+  if(links===undefined)return []
+  const index=new Map(items.map(x=>[x.id,x]))
+  const sources=new Set(),targets=new Set()
+  const fail=()=>{throw Error('Nesouhlasí vazby duplicit.')}
+  if(!Array.isArray(links))fail()
+  for(const link of links){
+    if(!link||Object.keys(link).length!==5)fail()
+    const {source,target,sourceRevision,targetRevision,until}=link
+    const a=index.get(source),b=index.get(target)
+    if(!a||!b||a===b||a.parentId!==b.parentId||a.kind!==b.kind||
+        a.revision!==sourceRevision||b.revision!==targetRevision||
+        sources.has(source)||sources.has(target)||targets.has(source)||
+        typeof until!=='string'||!Number.isFinite(Date.parse(until))||
+        Date.parse(until)>Math.min(Date.parse(a.expiresAt),Date.parse(b.expiresAt)))fail()
+    sources.add(source)
+    targets.add(target)
+  }
+  return links.filter(link=>Date.now()<Date.parse(link.until))
+}
+
+function scopedLinks(items,links){
+  if(!Array.isArray(links)||!links.length)return []
+  const ids=new Set(items.map(x=>x.id))
+  return links.filter(x=>ids.has(x.source)&&ids.has(x.target)&&Date.now()<Date.parse(x.until))
+}
+
 const descriptions={source:'Zdroj',approach:'Výchozí místo',name:'Název',access:'Přístup',restrictions:'Omezení',
   protection:'Jištění',length:'Délka',descent:'Sestup',description:'Popis',photos:'Snímky a topo',
   grade:'Stupeň',scale:'Stupnice',gradeOrder:'Řazení stupňů',lat:'Poloha',lon:'Poloha',visibility:'Přesnost polohy',
@@ -70,7 +99,8 @@ export function merge(previous,delta){
     if(r.kind==='area'? r.parentId!=null : !parents[r.kind]||map.get(r.parentId)?.kind!==parents[r.kind])
       throw Error('Neúplná verze katalogu.')
   }
-  return {version:delta.version,items,packs,online:true,
+  const merges=checkedLinks(items,delta.merges)
+  return {version:delta.version,items,packs,online:true,...(merges.length?{merges}:{}),
     downloadedAt:previous.version===delta.version?previous.downloadedAt:new Date().toISOString(),
     changes:changes.length?changes:previous.changes||[]}
 }
@@ -107,7 +137,11 @@ export function permitted(snapshot,staging=false){
     })
     return row
   })
-  return {...snapshot,online:false,items,packs,changes:[],expired:!!expired}
+  const copy={...snapshot,online:false,items,packs,changes:[],expired:!!expired}
+  delete copy.merges
+  const allowed=scopedLinks([...live.values()],snapshot.integrity?.merges?.items)
+  if(allowed.length)copy.merges=allowed
+  return copy
 }
 export async function checkCache(snapshot){
   const copy=permitted(snapshot)
@@ -191,6 +225,12 @@ export async function verifyOffline(snapshot,pkg){
       Date.parse(m.generatedAt)>Date.now()+60000||
       (m.reviewAt!==null&&!(Date.now()<Date.parse(m.reviewAt))))fail()
   const hash=value=>digest(JSON.stringify(value))
+  if(pkg.merges!==undefined){
+    const links=pkg.merges?.items
+    if(!Array.isArray(links)||pkg.merges.hash!==await hash({targetHash:m.targetHash,items:links}))fail()
+    const active=checkedLinks(expected,links)
+    if(snapshot.online&&active.some(x=>!snapshot.merges?.some(y=>JSON.stringify(y)===JSON.stringify(x))))fail()
+  }
   const sorted=[...sync.items].sort((a,b)=>a.id===b.id?0:a.id<b.id?-1:1)
   if(m.syncHash!==await hash(sync)||m.targetHash!==await hash({version:sync.version,items:sorted}))fail()
   if(expected.length!==sync.items.length)fail()
@@ -213,11 +253,12 @@ function projectRegion(snapshot,region){
     x.photos.map(p=>region.withTopo?p:{...p,lines:[]})}))
 }
 export function regionalView(snapshot){
-  if(snapshot.regionBlocked)return {...snapshot,items:[]}
-  if(snapshot.online||!snapshot.region)return snapshot
+  if(snapshot.regionBlocked)return {...snapshot,items:[],merges:[]}
+  if(snapshot.online||!snapshot.region)return !snapshot.merges?snapshot:
+    {...snapshot,merges:scopedLinks(snapshot.items,snapshot.merges)}
   const r=snapshot.region
   const items=snapshot.version===r.version&&Array.isArray(r.areaIds)?projectRegion(snapshot,r):[]
-  return {...snapshot,items}
+  return {...snapshot,items,merges:scopedLinks(items,snapshot.merges)}
 }
 export async function verifyRegion(snapshot,r,pkg){
   const fail=()=>{throw Error('Výběr nelze ověřit. Aktualizujte katalog a vyberte nové vydání.')}
@@ -319,9 +360,17 @@ async function refresh(){
     }
     if(generation!==disconnections){
       // Apply verified withdrawals but never restore online-only fields after a disconnect.
-      if(!next.withdrawn&&next.version===guide.version)return guide
-      if(next.region)clearRegion(next)
-      next=permitted(next)
+      if(!next.withdrawn&&next.version===guide.version){
+        // A link may be withdrawn without a catalogue change. Preserve the
+        // disconnected copy and its regional scope, discard superseded links.
+        if(!guide.integrity?.merges||guide.integrity.merges.hash===next.integrity?.merges?.hash)return guide
+        next={...guide,integrity:{...guide.integrity}}
+        delete next.integrity.merges
+        delete next.merges
+      }else{
+        if(next.region)clearRegion(next)
+        next=permitted(next)
+      }
     }
   }catch(e){
     if(received){

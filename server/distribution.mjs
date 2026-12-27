@@ -5,6 +5,7 @@ import {checkRelease,digest} from '../data-quality/catalog.mjs'
 import {buildPackage,applyPackage} from '../data-quality/sync.mjs'
 import {reviewedMedia,attachMedia} from './media.mjs'
 import {regionHistory} from './regions.mjs'
+import {syncMerges} from './merges.mjs'
 
 // The registry is provisioned out of band. No HTTP handler can create a grant.
 function readGrants(path){
@@ -238,13 +239,14 @@ export function distribution(db,path,query,registry){
   const projection=guide(db,path,query)
   const allowed=new Map(current.items.map(x=>[x.id,x]))
   const offline=offlinePackage(v,current.items,current.byId,at,current.files)
+  const links=syncMerges(db,current,v,offline)
   // The phone holds unchanged records already. Send only reconstruction order
   // and presence of the optional empty photos array, authenticated by syncHash.
   if(query.get('compact')==='1'){
     offline.order=offline.sync.items.map(x=>[x.id,Object.hasOwn(x,'photos')])
     delete offline.sync
   }
-  return {...projection,items:projection.items.map(x=>
+  return {...projection,...links,items:projection.items.map(x=>
     attachMedia(allowed.get(x.id),current.files.get(x.id),query.get('lite')==='1')),
     offline}
 }

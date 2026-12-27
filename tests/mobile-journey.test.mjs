@@ -21,7 +21,7 @@ async function checkLayout(page, label) {
       .map(el => el.tagName + ' ' + el.innerText.slice(0, 40))
   })
   assert.deepEqual(problems, [], label + ' has clipped text or horizontal overflow')
-  assert.equal(await page.locator('img,canvas,video,.pin,.rf-pin').count(), 0, 'No invented media or locations')
+  assert.equal(await page.locator('img,canvas,video,.pin,.rf-pin,.rf-points.grid').count(), 0, 'No invented media or locations')
   if (process.env.ROCKFIELD_SHOTS && process.env.ROCKFIELD_SHOTS !== '0') {
     await mkdir(screens, { recursive: true })
     await page.screenshot({path:join(screens, label + '.png'), animations:'disabled'})

@@ -8,6 +8,7 @@ let view = home
 let expanded = false
 let scroll = 0
 let names = read('map', {}).names !== false
+let grid = read('map', {}).grid === true
 let cleanup = () => {}
 
 function pointGestures(node, redraw) {
@@ -80,7 +81,12 @@ export function mapView({ rocks, search, filters, choose, here, panel, online, r
     el('p', {}, 'Mapový podklad a výškový model nejsou k dispozici. Bez nich nelze zobrazit terén ani 3D.'),
     btn(names ? 'Skrýt názvy skal' : 'Zobrazit názvy skal', () => {
       names = !names
-      save('map', { names })
+      save('map', { names, grid })
+      close()
+      draw()
+    }), fitBounds(rocks)&&btn(grid ? 'Skrýt mřížku' : 'Zobrazit mřížku',()=>{
+      grid=!grid
+      save('map',{names,grid})
       close()
       draw()
     }), btn('Přejít na seznam', showList))
@@ -90,6 +96,7 @@ export function mapView({ rocks, search, filters, choose, here, panel, online, r
       box('row', icon('rock'), 'Skála s doloženou polohou'),
       box('row', icon('layers'), 'Více skal ve skupině'),
       fine('Znak ≈ označuje přibližnou polohu. Skály bez polohy najdete pouze v seznamu.'),
+      fine('Volitelná mřížka dělí promítnutý výřez. Neudává vzdálenost v metrech.'),
       fine('Posun mapy potvrdíte tlačítkem Hledat zde.'))))))
   if (!fitBounds(rocks)) {
     const unconfigured = !getBase()
@@ -110,6 +117,13 @@ export function mapView({ rocks, search, filters, choose, here, panel, online, r
     const width = points.clientWidth, height = points.clientHeight
     if (!width || !height) return
     const bounds = fitBounds(rocks, width/height)
+    // Divisions of the fitted Web Mercator frame, fixed to the pan/zoom transform.
+    points.classList.toggle('grid',grid)
+    if(grid){
+      const step=width*view.zoom/6
+      points.style.backgroundSize=step+'px '+step+'px'
+      points.style.backgroundPosition=(width*(.5+view.x))+'px '+(height*(.5+view.y))+'px'
+    }
     const all = []
     const byId = new Map()
     for (const rock of rocks) {

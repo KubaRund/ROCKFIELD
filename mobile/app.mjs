@@ -151,7 +151,8 @@ function photoPanel(rock, route) {
   const details = photos(rock)
   const current = details.find(p=>p.lines?.some(line=>line.verified === true && line.routeId===route?.id)) || details[0]
   if (!current) {
-    const canFetch = guide.online && rock?.photos?.some(p=>p.verified===true && p.author && p.license && p.rights?.online && !p.src)
+    const canFetch = !globalThis.Rockfield && guide.online && rock?.photos?.some(p=>
+      p.verified===true && p.demo!==true && p.synthetic!==true && p.alt && p.author && p.license && p.rights?.online===true && !p.src)
     if (!canFetch) return box('rf-missing', fine('Topo a fotografie'), el('strong',{},'Bez podkladů'))
     return btn('Načíst fotografie', async()=>{
       await openPhotos(rock.id)
@@ -277,7 +278,11 @@ let expiryTimer
 function updateGuide(raw,force=false){
   const next=visibleGuide(raw)
   const changed=guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
-    next.items.some((x,i)=>x.id!==guide.items[i]?.id||x.revision!==guide.items[i]?.revision||x.stale!==guide.items[i]?.stale)
+    next.items.some((x,i)=>{
+      const old=guide.items[i]
+      return x.id!==old.id||x.revision!==old.revision||x.stale!==old.stale||
+        ['online','offline','share','print'].some(key=>x.rights[key]!==old.rights[key])
+    })
   if(changed||force){
     document.querySelector('dialog.topo-viewer[open]')?.close()
     if(modal.open&&modal.dataset.catalog)close()

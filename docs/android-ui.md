@@ -11,6 +11,12 @@ Větev `rockfield/android-ui` vychází z [rozhraní v1](api.md). Vstupem je ste
 5. **Soukromí a výjezd.** Otevřít deník, přidat lokální zápis, připravit výběr, vyzkoušet pořadí a úkoly. Soukromá poznámka se neobjeví v náhledu sdílení.
 6. **Vzhled.** Porovnat s [mapou](../nahledy/od-mapy-k-ceste.png), [výjezdem](../nahledy/na-vyjezdu.png) a [režimy](../nahledy/rezimy-zobrazeni.png). Ověřit šířku 320 dp, běžnou velikost 390 × 844 dp, zvětšené písmo, přístupné názvy, fokus, barevné motivy a tisk bez ovládacích prvků.
 
+## Opakování kontroly
+
+1. Připravte prostředí podle [místní zkoušky](testovani.md). Příkaz `node tests/acceptance.mjs` zahrnuje i testy mobilního vstupu. Vyžadují proměnné `RF_PLAYWRIGHT` a `RF_CHROME`. První cesta přes prohlížeč používá čistou dočasnou databázi, druhá dodává interní data jen přes izolovanou testovací odpověď. Kontrola topa pracuje odděleně od distribuce.
+2. S proměnnou `ROCKFIELD_SHOTS=1` uloží test prázdného katalogu snímky z Chromu do `.local/screens/`. Vznikají před pořízením osobních zápisů. Obě šířky se kontrolují i na vodorovné přetečení.
+3. Do samostatného čistého emulátoru Androidu s rozměry 390 × 844 dp nainstalujte lokálně podepsané testovací APK. V PowerShellu 7 spusťte `./tests/android-ui.ps1 -Serial emulator-5554` s identifikátorem konkrétního emulátoru. Při nestandardní konfiguraci použijte i `-Port` a `-Adb`. Kontrola spustí skutečnou aktivitu, přečte přístupné ovládací prvky, otevře deník, nový zápis, plán a Offline. Systémovým tlačítkem Zpět zavře formulář bez uložení a následně se vrátí na mapu. Předpokládá telefon bez nastaveného serveru.
+
 ## Hranice
 
-Test v prohlížeči nezaručuje chování systémového tlačítka Zpět, TalkBacku, snímače polohy, tiskové služby ani dotyku v rukavicích. Pro ně je potřeba samostatná kontrola v Androidu. Systémová písma zastupují nedostupné řezy návrhové tabule.
+Android chrání obsah okna proti snímání. Snímky z Chromu proto zachycují rozhraní bez systémových lišt telefonu. TalkBack, snímač polohy, tisková služba a dotyk v rukavicích vyžadují další kontrolu na telefonu. Systémová písma zastupují nedostupné řezy návrhové tabule. Vydávání fotografií a topa zůstává uzavřené. Podkladové mapy ani 3D terén nejsou součástí tohoto sestavení.

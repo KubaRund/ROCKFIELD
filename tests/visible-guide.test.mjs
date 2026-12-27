@@ -11,7 +11,7 @@ const chain = ['area', 'sector', 'rock', 'route'].map((kind, i) => ({
 }))
 
 test('unverified or demo parents hide descendants even if the leaf has rights', () => {
-  for (const patch of [{verified:false}, {demo:true}, {demo:null}, {synthetic:true}, {source:' '},
+  for (const patch of [{verified:false}, {demo:true}, {demo:null}, {synthetic:true}, {source:' '}, {source:'DEMO'},
     {rights:{}}, {checkedAt:'invalid'}, {checkedAt:'2035-01-01'}]) {
     const items = structuredClone(chain)
     Object.assign(items[1],patch)

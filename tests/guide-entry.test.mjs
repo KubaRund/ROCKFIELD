@@ -65,6 +65,9 @@ test('mobile entry · internal API fixtures only',{skip:!process.env.RF_PLAYWRIG
   })
 
   await scenario('real entry · search, route, rights, back, filters, viewport, status and updated catalogue',async({p,button,rows,refresh,publish})=>{
+  await button('Vrstvy').click()
+  await button('Zobrazit mřížku').click()
+  await p.locator('.rf-points.grid').waitFor()
   await button('Přiblížit').click()
   await button('Rozbalit seznam ↑').click()
   await button('Sbalit seznam ↓').click()

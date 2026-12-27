@@ -8,7 +8,8 @@ export function visibleGuide(guide, now = Date.now()) {
   const duplicates = new Set()
   for (const item of items) {
     if (!item || item.demo !== false || item.synthetic === true || item.verified !== true ||
-        !hasText(item.source) || !hasText(item.name) || !hasText(item.id) ||
+        !hasText(item.source) || /\bdemo\b|syntetick|synthetic/i.test(item.source) ||
+        !hasText(item.name) || !hasText(item.id) ||
         !(Date.parse(item.checkedAt) <= now) || item.rights?.online !== true ||
         (guide.online !== true && item.rights.offline !== true)) continue
     if (permitted.has(item.id)) duplicates.add(item.id)

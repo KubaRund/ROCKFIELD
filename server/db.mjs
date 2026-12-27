@@ -36,6 +36,12 @@ export function openDB(path=defaultPath()) {
       username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
       stamp TEXT NOT NULL, fingerprint TEXT NOT NULL, expires INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS conversion_batches (
+      stamp TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL, expires INTEGER NOT NULL, confirmed TEXT, ids TEXT
+    );
+    CREATE TRIGGER IF NOT EXISTS revoke_batch_preview AFTER UPDATE OF role,areaId ON accounts
+      BEGIN DELETE FROM conversion_batches WHERE username=OLD.username AND ids IS NULL; END;
     CREATE TRIGGER IF NOT EXISTS revoke_field_preview AFTER UPDATE OF role,areaId ON accounts
       BEGIN DELETE FROM field_previews WHERE username=OLD.username; END;
     CREATE TRIGGER IF NOT EXISTS revoke_field_delegation AFTER UPDATE OF role,areaId ON accounts

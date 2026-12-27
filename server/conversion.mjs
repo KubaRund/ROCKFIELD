@@ -28,19 +28,24 @@ export function previewConversion(db,who,map,inScope,b){
   check(row&&!row.archived&&inScope(row.data),403)
   const item=row.data
   check(b.revision===item.revision,409)
-  const {attribute,from,checkedAt}=b
-  const before=item.attributes?.find(a=>a.definition.id===from)
-  check(before&&object(attribute)&&!item.attributes.some(a=>a.definition.id===attribute.definition?.id))
   check(Object.keys(b).every(k=>['id','revision','attribute','from','checkedAt'].includes(k)))
-  check(Date.parse(item.checkedAt)<=Date.parse(checkedAt)&&Date.parse(checkedAt)<=Date.now()&&
-    Date.parse(before.checkedAt)<=Date.parse(attribute.checkedAt),422,'Kontrola nesmí předcházet dosavadnímu ověření.')
-  const attributes=item.attributes.map(a=>a===before?attribute:a)
-  validateDefinedFields({...item,attributes,checkedAt},map.definitions,area(item,map))
+  const {before,losses}=compareConversion(map,item,b)
+  const {attribute,from,checkedAt}=b
   const stamp=randomUUID()
   db.run('INSERT OR REPLACE INTO field_previews VALUES(?,?,?,?)',who.username,stamp,
     fingerprint(item,from,attribute,checkedAt),Date.now()+15*60_000)
   db.audit(who.username,'definition:preview',item.id,from+' → '+attribute.definition.id)
-  return {stamp,before,after:attribute,losses:changes(before,attribute)}
+  return {stamp,before,after:attribute,losses}
+}
+
+export function compareConversion(map,item,{attribute,from,checkedAt}){
+  const before=item.attributes?.find(a=>a.definition.id===from)
+  check(before&&object(attribute)&&!item.attributes.some(a=>a.definition.id===attribute.definition?.id))
+  check(Date.parse(item.checkedAt)<=Date.parse(checkedAt)&&Date.parse(checkedAt)<=Date.now()&&
+    Date.parse(before.checkedAt)<=Date.parse(attribute.checkedAt),422,'Kontrola nesmí předcházet dosavadnímu ověření.')
+  const attributes=item.attributes.map(a=>a===before?attribute:a)
+  validateDefinedFields({...item,attributes,checkedAt},map.definitions,area(item,map))
+  return {before,attributes,losses:changes(before,attribute)}
 }
 
 // Replacing one field cannot silently change a grade, another fact, or any of the rights.

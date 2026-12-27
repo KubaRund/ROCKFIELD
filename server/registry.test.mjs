@@ -165,6 +165,11 @@ test('verified media is delivered on request only, bound to offline hash, revoke
   assert.equal(pkg.manifest.targetHash,digest(target))
   const compact=await get('/sync?since=6&lite=1&compact=1')
   assert.equal(compact.offline.manifest.targetHash,pkg.manifest.targetHash)
+  // Withholding stale revisions must not hide a deletion from the reviewer.
+  const replacement={...item,revision:2,photos:[]}
+  const draft=await a('/drafts',{item:replacement,reason:'test'})
+  const pending=(await a('/state')).drafts.find(x=>x.id===draft.id)
+  assert.equal(pending.before.photos?.length,2)
   put([...grants,{...approval,media:[]}])
   const revoked=await get('/sync?since='+delta.version)
   assert.equal(revoked.withdrawn,true)

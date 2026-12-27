@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto'
 import {check,text,object} from './db.mjs'
 import {digest,verify,staffScope} from './auth.mjs'
 import {area,records,visible,validate,validId,version,recordChanges} from './catalog.mjs'
+import {exportText,selection} from './review.mjs'
 
 const canEdit=['owner','editor','reviewer']
 const canReview=['owner','reviewer','publisher']
@@ -19,6 +20,7 @@ export function administration(db,who,method,path,b,test) {
   const requireRole=roles=>check(roles.includes(role),403)
   const post=method==='POST'
   const ok={ok:true}
+  if(path==='/export'&&post)return exportText(db,who,map,b)
   if(path==='/state'&&method==='GET') {
     const entries=[...map.values()].filter(r=>inScope(r.data))
     const restricted=role==='moderator'
@@ -113,6 +115,9 @@ export function administration(db,who,method,path,b,test) {
         d.comment=b.reason
       }else{
         validate(d.item,map,test)
+        const chosen=selection(d,b.fields)
+        validate(chosen.entry,map,test)
+        d.approvedFields=chosen.fields
         d.status='approved'
       }
       d.reviewer=username
@@ -123,16 +128,20 @@ export function administration(db,who,method,path,b,test) {
       check(reviewer&&canReview.includes(reviewer.role)&&
         (reviewer.role==='owner'||reviewer.areaId===area(d.item,map)),403)
       validate(d.item,map,test)
+      const {fields,entry}=selection(d,b.fields,true)
+      validate(entry,map,test)
+      d.publishedFields=fields
       const changed=[d.item.id]
-      if(d.item.kind==='route'&&d.before&&d.before.parentId!==d.item.parentId){
+      if(entry.kind==='route'&&d.before&&d.before.parentId!==entry.parentId){
         removeLines(db,map.get(d.before.parentId),new Set(changed),changed)
       }
-      save(db,{...d.item,revision:d.item.revision+1})
+      save(db,{...entry,revision:entry.revision+1})
       recordChanges(db,changed)
       d.status='published'
     }else check(false,404)
     db.run('UPDATE drafts SET data=? WHERE id=?',JSON.stringify(d),id)
-    audit(action,d.item.id,d.comment||d.reason)
+    const selected=d.publishedFields||d.approvedFields
+    audit(action,d.item.id,(d.comment||d.reason)+(selected?' · '+selected.join(', '):''))
     return ok
   }
   if(path==='/archive'&&post) {

@@ -5,6 +5,7 @@ import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
+import {mapService} from './maps.mjs'
 import {authorizePublication,distribution} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
@@ -12,7 +13,7 @@ const maxBytes=10*1024*1024
 const web={
   mobile:['index.html','app.mjs','guide.mjs','personal.mjs','studio.mjs','ui.mjs','map.mjs',
     'style.css','transport.mjs','offline.mjs','offline.css',
-    'geo.mjs','viewport.mjs','visibility.mjs','topo.mjs','topo.css'],
+    'geo.mjs','viewport.mjs','visibility.mjs','topo.mjs','topo.css','relief.mjs'],
   admin:['index.html','admin.css','app.mjs','api.mjs','form.mjs']
 }
 async function body(req) {
@@ -74,6 +75,7 @@ export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS}={})
   const test=Array.isArray(seed)&&seed.length>0
   try {initialize(db,seed)} catch(e){db.close();throw e}
   const failures=new Map()
+  const map=mapService()
   const server=http(async(req,res)=>{
     res.setHeader('cache-control','no-store')
     res.setHeader('x-content-type-options','nosniff')
@@ -95,7 +97,8 @@ export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS}={})
       const prior=failures.get(ip)
       if(prior?.until<=Date.now())failures.delete(ip)
       check((failures.get(ip)?.count||0)<20,429)
-      const value=db.tx(()=>route(db,req,url,b,test,registry,restricted))
+      const value=req.method==='POST'&&url.pathname==='/api/v1/map'
+        ?await map(b):db.tx(()=>route(db,req,url,b,test,registry,restricted))
       res.end(JSON.stringify(value))
     }catch(e) {
       const status=e instanceof ApiError?e.status:500

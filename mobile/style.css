@@ -93,7 +93,7 @@ img{max-width:100%;border-radius:8px}
 .rf-action-row button:not(.primary){background:var(--surface);color:var(--ink)}
 .rf-zoom button:first-child,.rf-zoom button:nth-child(2){font-size:1.3em;padding:3px}
 .rf-points,.rf-empty{flex:1;display:grid;place-items:center;position:relative;min-height:115px}
-.rf-points{touch-action:none}
+.rf-points{touch-action:none;isolation:isolate;overflow:hidden}
 .rf-points.grid{background-image:linear-gradient(to right,var(--line) 1px,transparent 1px),linear-gradient(to bottom,var(--line) 1px,transparent 1px)}
 .rf-pin{position:absolute;transform:translate(-50%,-50%);border-radius:11px;color:var(--paper);background:var(--ink);font-size:.875em;border:1px solid var(--ink)}
 .rf-pin span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

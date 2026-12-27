@@ -1,6 +1,6 @@
 import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,catalogPopup as popup,close,toast,read,save,day} from './ui.mjs'
 import {routes,gradeKey,notice} from './guide.mjs'
-import {mapView} from './map.mjs'
+import {mapView,openLayer} from './map.mjs'
 import {studio} from './studio.mjs'
 import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect} from './offline.mjs'
 import {availablePhotos,openTopo} from './topo.mjs'
@@ -244,6 +244,7 @@ function renderPage(){
     main.append(pageHeader,
       box('empty',icon(tab===0?'map':'rock'),title(heading),el('p',{},description),
         configured && btn('Obnovit katalog',refreshNow,'primary'),
+          tab===0 && configured && btn('Mapa ČR a terén',()=>openLayer()),
         btn('Nastavit server',personal.profile,configured?'':'primary')),
       box('rf-kicker','Bez účtu'),box('card rf-shortcuts',
         btn([icon('book'),box('',el('strong',{},'Můj deník'),fine('Zápisy uložené v telefonu')),'›'],()=>go(3)),

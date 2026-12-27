@@ -8,7 +8,11 @@
 <script type="module" src="./app.mjs"></script>
 </head>
 <body>
+<a id="skip" href="#admin-heading" hidden>Přejít na obsah</a>
+<div role="alert" id="notice" tabindex="-1" aria-atomic="true" hidden>
+  <span id="notice-message"></span>
+  <button type="button" id="notice-return" hidden>Přejít k opravě</button>
+</div>
 <div id="shell"></div>
-<div role="alert" id="notice" hidden></div>
 </body>
 </html>

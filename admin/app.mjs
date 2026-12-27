@@ -47,22 +47,109 @@ const badge=v=>'<span class="badge">'+e(v)+'</span>'
 const date=v=>v?new Date(v).toLocaleString('cs-CZ'):'Bez údaje'
 const replace=i=>{record=structuredClone(i);photo=line=0;undo=[];zoom=locked=false}
 const permit=()=>!dirty||confirm('Zahodit rozpracované změny? Zrušením se vrátíte k úpravám.')
+let focusAfter,correction,focusHeading=false
+function focusControl(el){
+ if(!el)return
+ if(shell.inert){focusAfter=el;return}
+ for(let parent=el.parentElement;parent;parent=parent.parentElement)if(parent.localName==='details')parent.open=true
+ el.focus({preventScroll:true})
+ el.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+// Capture the current control before replacing the shell. Complete only after
+// the view has rendered and wait for async actions to release the inert shell.
+function prepareViewFocus(){
+ clearNotice()
+ const navigate=focusHeading||$('#admin-heading')?.dataset.view!==page||shell.inert
+ const active=document.activeElement
+ const restore=!navigate&&shell.contains(active)&&active.matches(':focus-visible')
+ const index=restore?[...shell.querySelectorAll(active.localName)].indexOf(active):-1
+ return ()=>{
+   const heading=$('main h1')||$('main')
+   if(!heading)return
+   heading.id='admin-heading'
+   heading.tabIndex=-1
+   heading.dataset.view=page
+   $('#skip').hidden=false
+   const current=$('nav button.on')
+   if(current){
+     current.setAttribute('aria-current','page')
+     const nav=current.closest('nav')
+     const rect=current.getBoundingClientRect(),bounds=nav.getBoundingClientRect()
+     if(rect.right>bounds.right)nav.scrollLeft+=rect.right-bounds.right+10
+     if(rect.bottom>bounds.bottom)nav.scrollTop+=rect.bottom-bounds.bottom+10
+   }
+   document.title=(heading.localName==='h1'?heading.textContent+' · ':'')+'Správa ROCKFIELD'
+   focusHeading=false
+   if(navigate)focusControl(heading)
+   else if(restore){
+     const next=shell.querySelectorAll(active.localName)[index]
+     focusControl(next&&next.type===active.type&&next.name===active.name&&
+       (active.localName!=='button'||next.textContent===active.textContent)?next:heading)
+   }
+ }
+}
+function clearNotice(){
+ clearTimeout(notifyTimer)
+ if(correction?.getAttribute('aria-describedby')==='notice-message'){
+   correction.removeAttribute('aria-describedby')
+   correction.removeAttribute('aria-invalid')
+ }
+ correction=null
+ $('#notice').hidden=true
+ $('#notice-message').textContent=''
+}
+function returnToField(){
+ const target=correction?.isConnected?correction:$('#admin-heading')||$('.login input')
+ focusControl(target)
+}
+$('#skip').onclick=event=>{event.preventDefault();focusControl($('#admin-heading'))}
+$('#notice-return').onclick=returnToField
+$('#notice').onkeydown=event=>{
+ if(event.key==='Escape'){event.preventDefault();returnToField()}
+}
+const invalidFields='input:invalid,textarea:invalid,select:invalid'
+shell.addEventListener('invalid',event=>{
+ event.preventDefault()
+ const field=event.target
+ if(field.form&&field.form.querySelector(invalidFields)!==field)return
+ const label=field.labels?.[0]?.innerText.trim()||field.getAttribute('aria-label')||'povinný údaj'
+ notify((field.validity.valueMissing?'Doplňte pole „':'Zkontrolujte pole „')+label+'“.',true,field)
+},true)
+shell.addEventListener('input',()=>{if(correction)clearNotice()},true)
+shell.addEventListener('focusin',event=>{
+ if(event.target.matches(':focus-visible'))event.target.scrollIntoView({block:'nearest',inline:'nearest'})
+})
 function go(p,i){
  if(!permit())return
+ focusHeading=true
  if(i||dirty)replace(i||item(record?.id)||scoped()[0])
  dirty=false;pending=null;page=p;status=''
  if(p==='collections')return reload()
  if(p==='merges')return reload()
  if(p==='offline'&&can('packages'))return loadDistribution()
  render()
- window.scrollTo(0,0)
 }
-function notify(msg,error=false){
+function notify(msg,error=false,control){
+ clearNotice()
  const el=$('#notice')
- el.hidden=false;el.className=error?'error':'';el.textContent=msg
- clearTimeout(notifyTimer);notifyTimer=setTimeout(()=>el.hidden=true,6500)
+ el.className=error?'error':''
+ el.setAttribute('role',error?'alert':'status')
+ $('#notice-message').textContent=msg
+ $('#notice-return').hidden=!error
+ el.hidden=false
+ if(!error){notifyTimer=setTimeout(clearNotice,6500);return}
+ correction=control?.isConnected?control:$('.login input')||$('#admin-heading')
+ if(correction?.matches(invalidFields)){
+   correction.setAttribute('aria-invalid','true')
+   correction.setAttribute('aria-describedby','notice-message')
+ }
+ focusControl(el)
 }
 function login(){
+ clearNotice()
+ document.title='Správa průvodce · ROCKFIELD'
+ $('#skip').hidden=true
+ focusAfter=null
  clearTimeout(sessionEnd)
  distribution=null;auditQuery=auditAction=''
  me=api=state=record=pending=null
@@ -157,6 +244,7 @@ async function send(path,body,target=page,method){
  notify('Hotovo · '+(result.ids?'Počet návrhů '+result.ids.length:'Změna zaznamenána'))
 }
 function render(){
+ const finishFocus=prepareViewFocus()
  callbacks=[]
  if(state.fieldPolicy)return renderLimited()
  const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
@@ -186,6 +274,7 @@ function render(){
  <main><div class="cap">Správa průvodce &nbsp; / &nbsp; Redakce &nbsp; / &nbsp; ${e(item(area)?.name||'Přehled')}</div>
  <div class="title"><h1>${e(page==='home'?'Přehled oblasti':page==='security'?'Zabezpečení':pages[page])}</h1>
  <div class="tools">${own()?btn('↓ Načíst soubor',()=>go('import')):''}${editor()?btn('＋ Přidat položku',create,'primary'):''}</div></div>${content}</main></div>`
+ finishFocus()
 }
 let workFilter='all'
 const late=t=>!['closed','done'].includes(t.status)&&Date.parse(t.due)<Date.now()
@@ -283,7 +372,9 @@ function field(obj,key,title=label[key],type='text'){
    $('#intake')?.replaceChildren()
    $('#conversion')?.replaceChildren()
  }
- const binding=bind(updater,'input')
+ const required=obj===record&&(['name','source','verified','proof','checkedAt','parentId'].includes(key)||
+   key==='expiresAt'&&restricted())||obj===record?.rights&&key==='online'
+ const binding=bind(updater,'input')+(required?' required':'')
  if(checkbox)return '<label><input type="checkbox" '+binding+(val?' checked':'')+'>'+title+'</label>'
  if(type==='textarea')return '<label>'+title+'<textarea rows="3" '+binding+'>'+e(val)+'</textarea></label>'
  if(typeof type==='object')return '<label>'+title+'<select '+binding+'>'+opt(type,val)+'</select></label>'
@@ -1441,7 +1532,7 @@ function packages(){
  ${row('Další kontrola',date(d.reviewAt))}
  <details><summary>Otisk a poslední změny</summary><code>${e(d.hash)}</code>
  ${list(d.history.map(h=>row('v'+e(h.version),e(h.id))))}</details>
- <label>Důvod zásahu<input id="package-reason" maxlength="500"></label>
+ <label>Důvod zásahu<input id="package-reason" maxlength="500" required></label>
  <div class="tools">${action('Prověřit balíček','verify')}${d.paused?action('Obnovit distribuci','resume'):action('Pozastavit distribuci','pause')}</div>
  </div>`)
 }
@@ -1457,7 +1548,11 @@ for(const type of ['click','submit','change','input']){
      const result=callbacks[target.dataset[type]](target)
      if(result?.then){
        busy=true;shell.inert=true
-       try{await result}finally{busy=false;shell.inert=false}
+       try{await result}finally{
+         busy=false;shell.inert=false
+         if(focusAfter?.isConnected)focusControl(focusAfter)
+         focusAfter=null
+       }
      }
    }catch(err){
      if(err.status===401)login()
@@ -1465,7 +1560,8 @@ for(const type of ['click','submit','change','input']){
        const live=await api('/state').catch(()=>null)
        if(live){state=live;render()}
      }
-     notify(err.message,true)
+     const scope=target.closest('form,.stack')||target
+     notify(err.message,true,scope.querySelector(invalidFields)||event.submitter||target)
    }
  })
 }

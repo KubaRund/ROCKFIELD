@@ -11,7 +11,8 @@ const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/sv
 const maxBytes=10*1024*1024
 const web={
   mobile:['index.html','app.mjs','guide.mjs','personal.mjs','studio.mjs','ui.mjs','map.mjs',
-    'style.css','transport.mjs','offline.mjs','offline.css'],
+    'style.css','transport.mjs','offline.mjs','offline.css',
+    'geo.mjs','viewport.mjs','visibility.mjs','topo.mjs','topo.css'],
   admin:['index.html','admin.css','app.mjs','api.mjs','form.mjs']
 }
 async function body(req) {

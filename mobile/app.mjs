@@ -1,28 +1,24 @@
 import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,popup,close,toast,read,save,day} from './ui.mjs'
-import {routes,gradeKey,notice,validLines} from './guide.mjs'
+import {routes,gradeKey,notice} from './guide.mjs'
 import {mapView} from './map.mjs'
 import {studio} from './studio.mjs'
 import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect} from './offline.mjs'
-import {printPage} from './transport.mjs'
+import {availablePhotos,openTopo} from './topo.mjs'
+import {visibleGuide,isCurrent} from './visibility.mjs'
+import {printPage,getBase} from './transport.mjs'
 
 const main=document.querySelector('main'),nav=document.querySelector('nav')
 const brand=document.querySelector('#brand')
 const tabs=['Mapa','Skály','Offline','Deník','Výjezd']
-let guide=loadGuide(),tab=0,mode=0,detailId,scroll=0,filters={},selected=[],choosing=false
+let guide=visibleGuide(loadGuide()),tab=0,mode=0,detailId,scroll=0,filters={},selected=[],choosing=false
 const find=id=>guide.items.find(r=>r.id===id)
 const byKind=k=>guide.items.filter(i=>i.kind===k)
 const filtered=()=>routes(guide.items,filters)
 const personal=studio({find,openRoute,render,go,all:()=>byKind('route')})
 const warning=()=>box('warning',icon('warn'),'Přístup a omezení neověřeny')
-const grade=r=>box('grade',r.grade||'?',fine(r.scale||'Stupnice neověřena'))
+const grade=r=>box('grade',r.grade||'—',fine(r.grade?r.scale||'Stupnice neověřena':'Bez údaje'))
 const search=()=>btn([icon('logo'),filters.query||'Hledat oblast, skálu nebo cestu',icon('search')],showSearch,'search')
-const photoOk=p=>p.verified===true&&p.rights?.[guide.online?'online':'offline']&&/^data:image\/(png|jpeg);base64,/i.test(p.src)
-const photos=r=>(r?.photos||[]).filter(photoOk)
-const loadPhotos=rock=>guide.online&&rock?.photos?.some(p=>!p.src)&&btn('Načíst fotografie',async()=>{
-  await openPhotos(rock.id)
-  guide=loadGuide()
-  render()
-})
+const photos=r=>availablePhotos(r,!guide.online)
 function go(i){
   if(modal.open)close()
   detailId=null
@@ -39,6 +35,8 @@ function openRoute(id){
   if(read('history',true))save('recent',[id,...read('recent',[]).filter(x=>x!==id)].slice(0,10))
 }
 window.goBack=()=>{
+  const viewer=document.querySelector('dialog.topo-viewer[open]')
+  if(viewer){viewer.close();return true}
   if(modal.open){close();return true}
   if(detailId){detailId=null;render();main.scrollTop=scroll;return true}
   if(tab){go(0);return true}
@@ -48,10 +46,11 @@ function reset(){filters={};render()}
 function showSearch(){
   const q=inp('Název cesty, skály, oblasti…',filters.query,'search'),results=box('stack')
   const scope=select([['','Všechny oblasti'],...byKind('sector').map(s=>[s.id,s.name])],filters.scope)
+  scope.setAttribute('aria-label','Rozsah hledání')
   const lookup=()=>({query:q.value,scope:scope.value})
   function suggest(){
     results.replaceChildren(...routes(guide.items,lookup()).slice(0,8).map(r=>
-      btn([r.name,fine(find(r.parentId)?.name)],()=>openRoute(r.id),'line')))
+      btn([r.name,fine([find(r.parentId)?.name,find(find(r.parentId)?.parentId)?.name].filter(Boolean).join(' · '))],()=>openRoute(r.id),'line')))
   }
   q.oninput=scope.onchange=suggest
   suggest()
@@ -131,111 +130,130 @@ function list(inMap=false){
       row(btn('Do plánu',()=>personal.addTrip(selected)),btn('Uložit offline',()=>go(2))))],
     !rocks.length&&card('Žádné výsledky',btn('Vymazat filtry',reset)),
     rocks.map(rock=>{
-      const photo=photos(rock)[0]
-      return card(row(fine(find(rock.parentId)?.name),personal.bookmark(rock)),title(rock.name),
-        warning(),!inMap&&mode===1&&(photo?[el('img',{src:photo.src,alt:photo.alt}),fine(photo.author,' · ',photo.license)]:
-          loadPhotos(rock)||fine('Fotografie chybí')),
+      const sector=find(rock.parentId)
+      return box('card rf-rock',row(box('',fine(sector?.name),title(rock.name)),personal.bookmark(rock)),
+        warning(),!inMap&&mode===1&&photoPanel(rock),
         results.filter(r=>r.parentId===rock.id).map(routeRow))
     }),inMap?btn('Celý seznam',()=>go(1)):btn('Uložit offline',()=>go(2),'float'))
 }
 
-function topo(rock,r,index=0){
-  const images=photos(rock)
-  if(!images.length)return fine('Chybí podklady')
-  const image=images[index]
-  const paths=validLines(image,byKind('route').filter(route=>route.parentId===rock.id))
-  const pic=el('img',{src:image.src,alt:image.alt})
-  const layer=document.createElementNS('http://www.w3.org/2000/svg','svg')
-  layer.setAttribute('viewBox','0 0 100 100')
-  layer.setAttribute('preserveAspectRatio','none')
-  const cover=box('cover',pic,layer)
-  const frame=box('frame',cover)
-  const legend=paths.map((path,i)=>{
-    const line=document.createElementNS(layer.namespaceURI,'polyline')
-    line.setAttribute('points',path.points.map(([x,y])=>[x*100,y*100].join(',')).join(' '))
-    line.setAttribute('stroke',path.routeId===r.id?'#ffcd42':'white')
-    line.setAttribute('stroke-width','1.4')
-    line.setAttribute('stroke-dasharray',i%2?'3 1':'none')
-    line.onclick=()=>openRoute(path.routeId)
-    const n=document.createElementNS(layer.namespaceURI,'text')
-    n.setAttribute('x',path.points[0][0]*100)
-    n.setAttribute('y',path.points[0][1]*100)
-    n.textContent=String(i+1)
-    layer.append(line,n)
-    return btn((i+1)+(i%2?' ┄ ':' ━ ')+find(path.routeId).name,()=>openRoute(path.routeId),path.routeId===r.id?'primary':'')
-  })
-  const zoom=inp('',1,'range'),opacity=inp('',100,'range')
-  Object.assign(zoom,{min:1,max:4,step:.25,value:1})
-  zoom.oninput=()=>cover.style.width=(zoom.value*100)+'%'
-  const change=z=>{zoom.value=z;zoom.oninput()}
-  opacity.oninput=()=>layer.style.opacity=opacity.value/100
-  const area=card(frame,row(btn('−',()=>change(+zoom.value-.5)),label('Zvětšení',zoom),btn('+',()=>change(+zoom.value+.5))),
-    box('chips',btn('Celek',()=>change(1)),btn('Větší plocha',e=>{
-      const active=area.classList.toggle('full')
-      e.currentTarget.textContent=active?'Zmenšit':'Větší plocha'
-    }),btn('Uzamknout posun',e=>{
-      const active=frame.classList.toggle('locked')
-      e.currentTarget.textContent=active?'Odemknout':'Uzamknout posun'
-    })),fine(image.author,' · ',image.license,' · ',day(image.takenAt)),
-    paths.length?[btn('Linie zap/vyp',()=>layer.classList.toggle('off')),label('Krytí',opacity),box('chips',legend)]:fine('Bez ověřené linie'),
-    box('chips',images.map((p,i)=>btn(el('img',{src:p.src,alt:p.alt,width:50}),()=>area.replaceWith(topo(rock,r,i)),i===index?'primary':''))))
-  return area
+function photoPanel(rock, route) {
+  const available = photos(rock)
+  const details = available
+  const current = details.find(p=>p.lines?.some(line=>line.verified === true && line.routeId===route?.id)) || details[0]
+  if (!current) {
+    const canFetch = guide.online && rock?.photos?.some(p=>p.verified===true && p.author && p.license && p.rights?.online && !p.src)
+    if (!canFetch) return box('rf-missing', fine('Topo a fotografie'), el('strong',{},'Bez podkladů'))
+    return btn('Načíst fotografie', async()=>{
+      await openPhotos(rock.id)
+      guide=visibleGuide(loadGuide())
+      render()
+    }, 'chip')
+  }
+  const image=el('img',{src:current.src,alt:current.alt})
+  const launch=btn([image,el('span',{},'Zvětšit topo')],()=>{
+    const version=guide.version
+    openTopo({rock,routes:byKind('route').filter(item=>item.parentId===rock.id),
+      routeId:route?.id,photoId:current.id,offline:!guide.online,
+      onSelect(id){ if(guide.version===version && find(id))openRoute(id) }})
+  },'rf-thumb','Otevřít topo · '+rock.name)
+  image.onerror=()=>launch.replaceWith(fine('Snímek nelze otevřít.'))
+  return box('rf-gallery',launch,fine(current.author+' · '+current.license))
 }
+
 function detail(r){
-  if(!r)return card('Položka již není dostupná.',btn('Zpět',window.goBack))
-  const rock=find(r.parentId),sector=find(rock?.parentId),area=find(sector?.parentId)
-  const chain=[area,sector,rock,r].filter(Boolean)
-  const info=(k,v)=>el('details',{},el('summary',{},k),el('p',{},v??'Bez údaje'))
-  const rules=chain.map(i=>box('rule',el('b',{},i.name),
+  if(r?.kind!=='route')return card('Položka již není dostupná.',btn('Zpět',window.goBack))
+  const rock=find(r.parentId),sector=find(rock.parentId),area=find(sector.parentId)
+  const chain=[area,sector,rock,r]
+  const current=isCurrent(chain,guide.online)
+  const info=(key,value)=>el('details',{},el('summary',{},key),el('p',{},value??'Bez údaje'))
+  const rules=chain.map((i,index)=>box('rule',el('b',{},['Oblast','Sektor','Skála','Cesta'][index]+' · '+i.name),
     i.restrictions?.length?i.restrictions.map(item=>{
-      const n=notice(item,guide.online&&(!i.expiresAt||Date.now()<Date.parse(i.expiresAt)))
+      const n=notice(item,current)
       return box('',n.status,item.conflict&&' · rozpor',el('p',{},n.text),fine(n.source,' · ',day(n.from),' – ',day(n.until),' · kontrola ',day(n.checkedAt)))
     }):fine('Neověřeno')))
-  const printable=chain.every(i=>i.rights?.print)
-  return box(printable?'printable':'',
-    row(btn('← Zpět',window.goBack),btn(rock?.name||'Skály',()=>{filters={scope:sector?.id};go(1)}),personal.bookmark(r)),
-    row(el('h1',{},r.name),grade(r)),
-    box('caution',warning(),rules),
-    box('noPrint',topo(rock,r),loadPhotos(rock)),
-    card(info('Výchozí místo',sector?.approach),info('Přístup',rock?.access??sector?.access),info('Jištění',r.protection),
-      info('Délka cesty',r.length!=null?r.length+' m':null),info('Popis',r.description),info('Sestup',r.descent??rock?.descent)),
-    card('Zdroj · '+r.source,row('Změna zdroje',day(r.changedAt)),row('Kontrola',day(r.checkedAt)),row('Stažení',day(guide.downloadedAt))),
+  const printable=chain.every(i=>i.rights?.print===true)
+  const caution=el('details',{className:'caution',open:chain.some(it=>it.restrictions?.length)},
+    el('summary',{},warning()),rules)
+  const rockSelect=btn(rock.name+' ▾',()=>{
+    popup('Změnit skálu',byKind('rock').filter(it=>it.parentId===sector.id).map(it=>
+      btn(it.name,()=>{filters={scope:it.id};go(1)})))
+  })
+  const access=current ? rock.access??sector.access : null
+  return box('rf-detail'+(printable?' printable':''),
+    box('row noPrint rf-crumb',btn('← Zpět',window.goBack),
+      btn(sector.name,()=>{filters={scope:sector.id};go(1)}),rockSelect,personal.bookmark(r)),
+    box('rf-on-paper',area.name+' / '+sector.name+' / '+rock.name),
+    box('row rf-title',el('h1',{},r.name),grade(r)),
+    caution,
+    !current&&fine(guide.online?'Aktuálnost údajů nelze ověřit.':'Bez připojení · aktuálnost nelze ověřit.'),
+    box('rf-facts',box('noPrint',photoPanel(rock,r)),
+      box('rf-fields',info('Přístup',access??'Neověřeno'),info('Jištění',current?r.protection:'Neověřeno'),
+        info('Délka cesty',r.length!=null?r.length+' m':null))),
+    card(info('Výchozí místo',current?sector.approach:'Neověřeno'),
+      info('Popis',current?r.description:'Neověřeno'),info('Sestup',current?r.descent??rock.descent:'Neověřeno')),
+    box('card rf-source',el('strong',{},'Zdroj · '+r.source),row('Změna zdroje',day(r.changedAt)),row('Kontrola',day(r.checkedAt)),row('Stažení',day(guide.downloadedAt))),
     box('noPrint',el('details',{},el('summary',{},'Změny v katalogu'),guide.changes?.length?guide.changes.map(c=>el('p',{},c)):'Bez srovnání'),
       box('chips',btn('Navrhnout opravu',()=>personal.report(r,'correction')),btn('Hlášení z terénu',()=>personal.report(r,'report')),
         btn('Přidat do plánu',()=>personal.addTrip([r.id])),printable&&btn('Tisk',printPage)),personal.history(r.id)),
     btn('+ Zapsat do deníku',()=>personal.edit(r.id),'float'))
 }
 function render(){
+  const actions=document.querySelector('#actions')
+  actions.replaceChildren()
+  renderPage()
+  const primary=main.querySelector('.float')
+  if(primary)actions.append(primary)
+}
+function renderPage(){
   document.body.dataset.theme=read('theme','light')
-  brand.replaceChildren('ROCKFIELD   /   '+(guide.online?'Katalog · '+guide.version:'Bez spojení'))
-  nav.replaceChildren(...tabs.map((name,i)=>btn([icon(['map','rock','offline','book','flag'][i]),name],()=>go(i),tab===i?'current':'')))
-  main.className=tab===0&&!detailId&&guide.items.length?'onMap':''
+  brand.replaceChildren(el('b',{},'ROCKFIELD'),el('span',{},guide.online?'Katalog · '+guide.version:'Bez spojení'))
+  nav.replaceChildren(...tabs.map((name,i)=>{
+    const button=btn([icon(['map','rock','offline','book','flag'][i]),name],()=>go(i),tab===i?'current':'')
+    if(tab===i)button.setAttribute('aria-current','page')
+    return button
+  }))
+  main.className=tab===0&&!detailId?'onMap':''
   main.replaceChildren()
   if(detailId)return main.append(detail(find(detailId)))
+  const pageHeader=row(el('h1',{},icon('logo'),tabs[tab]),btn(icon('profile'),personal.profile,'round','Profil a nastavení'))
   if(!guide.items.length&&tab<=1){
-    main.append(row(el('h1',{},icon('logo'),tabs[tab]),btn(icon('profile'),personal.profile,'round','Profil a nastavení')),
-      box('empty',icon('rock'),title(guide.online?'Katalog je prázdný':'Připojte průvodce'),
-        el('p',{},guide.online?'Po vydání ověřených cest se zde zobrazí první položky.':
-          'V telefonu zatím nejsou žádné podklady. Nastavte adresu serveru nebo zkontrolujte připojení.'),
-        btn('Nastavit server',personal.profile,'primary'),btn('Obnovit katalog',sync)),
-      card(title('Na výjezd i bez účtu'),fine('Své zápisy i seznam úkolů můžete používat už teď.'),
-        row(btn('Můj deník',()=>go(3)),btn('Plán výjezdu',()=>go(4)))))
+    main.className='rf-start'
+    const configured=!!getBase()
+    const heading=guide.online?'Katalog je prázdný':configured?'Katalog není dostupný':'Připojte průvodce'
+    const description=guide.online?'Ověřené skály a cesty se tu objeví po vydání.':
+      configured?'Zkontrolujte připojení a zkuste znovu načíst katalog.':'Zadejte adresu serveru v profilu. Pro otevření průvodce účet nepotřebujete.'
+    main.append(pageHeader,
+      box('empty',icon(tab===0?'map':'rock'),title(heading),el('p',{},description),
+        configured && btn('Obnovit katalog',refreshNow,'primary'),
+        btn('Nastavit server',personal.profile,configured?'':'primary')),
+      box('rf-kicker','Bez účtu'),box('card rf-shortcuts',
+        btn([icon('book'),box('',el('strong',{},'Můj deník'),fine('Zápisy uložené v telefonu')),'›'],()=>go(3)),
+        btn([icon('flag'),box('',el('strong',{},'Plán výjezdu'),fine('Vlastní seznam úkolů')),'›'],()=>go(4))))
     return
   }
   if(tab===0){
     const selectRocks=ids=>{filters.rocks=ids;render()}
-    main.append(mapView({rocks:byKind('rock'),search:search(),filters:showFilters,choose:selectRocks,here:selectRocks,panel:list(true)}))
+    const matches=new Set(routes(guide.items,{...filters,rocks:undefined}).map(r=>r.parentId))
+    const restricted=filters.scope||filters.query||filters.range||filters.grades?.length
+    main.append(mapView({rocks:byKind('rock').filter(r=>!restricted||matches.has(r.id)),
+      search:search(),filters:showFilters,choose:selectRocks,here:selectRocks,panel:list(true),
+      online:guide.online,refresh:refreshNow,profile:personal.profile,showList:()=>go(1)}))
     return
   }
-  main.append(row(el('h1',{},icon('logo'),tabs[tab]),btn(icon('profile'),personal.profile,'round','Profil a nastavení')))
+  main.append(pageHeader)
   if(tab===1)main.append(list())
   if(tab===2){
     const container=box('offline')
     main.append(container)
-    offlineView(container,guide,selected.length?selected:filtered().map(r=>r.id),()=>{guide=loadGuide();render()})
+    offlineView(container,guide,selected.length?selected:filtered().map(r=>r.id),()=>{guide=visibleGuide(loadGuide());render()})
   }
   if(tab===3)main.append(personal.diary())
   if(tab===4)main.append(personal.trip())
+}
+async function refreshNow() {
+  await sync()
+  toast(guide.online?'Katalog načten':'Katalog se nepodařilo načíst')
 }
 let updating=false
 async function sync(){
@@ -245,10 +263,11 @@ async function sync(){
     const next=await refreshGuide()
     if(next.online)await autoDownload(next)
     const changed=guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length
-    guide=next
+    if(changed)document.querySelector('dialog.topo-viewer[open]')?.close()
+    guide=visibleGuide(next)
     if(changed||detailId||next.redraw&&tab<=2)render()
   }catch{
-    guide=disconnect()
+    document.querySelector('dialog.topo-viewer[open]')?.close();guide=visibleGuide(disconnect())
     render()
   }finally{updating=false}
 }
@@ -256,6 +275,6 @@ detailId=new URLSearchParams(location.hash.slice(1)).get('route')
 render()
 sync()
 window.addEventListener('online',sync)
-window.addEventListener('offline',()=>{guide=disconnect();render()})
+window.addEventListener('offline',()=>{document.querySelector('dialog.topo-viewer[open]')?.close();guide=visibleGuide(disconnect());render()})
 document.addEventListener('visibilitychange',sync)
 setInterval(sync,60000)

@@ -148,6 +148,8 @@ export function studio({all,find,go,openRoute,render}){
     const pickYear=select([...new Set([currentYear(),...local.filter(e=>e.date).map(e=>e.date.slice(0,4))])].map(y=>[y,y]),year)
     pickYear.onchange=()=>{year=pickYear.value;render()}
     const tags=select([['','Všechny štítky'],...[...new Set(local.flatMap(e=>split(e.tags)))].map(t=>[t,t])],tag)
+    tags.setAttribute('aria-label','Filtrovat podle štítku')
+    pickYear.setAttribute('aria-label','Sezóna')
     tags.onchange=()=>{tag=tags.value;render()}
     return box('stack',btn([fine('Soukromý deník'),title(user?.username||'Můj profil'),user?'Synchronizace na přání':'Bez účtu · jen v telefonu'],profile,'profile'),
       group(['Zápisy','Oblíbené','Sezóna'],diaryMode,i=>{diaryMode=i;render()}),
@@ -192,14 +194,19 @@ export function studio({all,find,go,openRoute,render}){
     function change(next){save('tasks',next);render()}
     function move(i,n){const [id]=ids.splice(i,1);if(n!==null)ids.splice(n,0,id);save('trip',ids);render()}
     const pick=select([['','Vyberte cestu'],...all().map(r=>[r.id,r.name])])
-    return box('stack',row(btn('Hlasování',polls),btn('Hlášení',()=>{
+    pick.setAttribute('aria-label','Cesta do plánu')
+    task.setAttribute('aria-label','Nový úkol')
+    const add=btn('Přidat',()=>{if(pick.value)addTrip([pick.value])})
+    add.disabled=!pick.value
+    pick.onchange=()=>{add.disabled=!pick.value}
+    return box('stack rf-trip',row(btn('Můj plán',()=>task.focus()),btn('Hlasování',polls),btn('Hlášení',()=>{
       popup('Hlášení z terénu',pick,btn('Pokračovat',()=>{if(pick.value)report(find(pick.value),'report')}))
-    })),title('Pořadí cest'),row(pick,btn('Přidat',()=>{if(pick.value)addTrip([pick.value])})),
+    })),title('Pořadí cest'),all().length?row(pick,add):fine('Cesty přidáte po načtení katalogu.'),
     ids.map((id,i)=>row(find(id)?btn(find(id).name,()=>openRoute(id)):'Nedostupné',i>0&&btn('↑',()=>move(i,i-1)),
       i<ids.length-1&&btn('↓',()=>move(i,i+1)),btn('×',()=>move(i,null),'','Odstranit z plánu'))),
-    box('warning','Přístup a omezení neověřeny'),title('Moje příprava'),
+    ids.length>0&&box('warning',icon('warn'),'Přístup a omezení neověřeny'),title('Moje příprava'),
     tasks.map((t,i)=>row(label(t.text,el('input',{type:'checkbox',checked:t.done,onchange(){t.done=this.checked;change(tasks)}})),
-      btn('×',()=>change(tasks.filter((_,k)=>k!==i))))),
+      btn('×',()=>change(tasks.filter((_,k)=>k!==i)),'','Odebrat úkol '+t.text))),
     row(task,btn('Přidat úkol',()=>{if(task.value.trim())change([...tasks,{text:task.value,done:false}])})),
     btn('Uložit jako šablonu',()=>{save('template',tasks.map(t=>t.text));toast('Šablona uložena')}),
     btn('Přidat úkoly ze šablony',()=>change([...tasks,...read('template',[]).map(text=>({text,done:false}))])),

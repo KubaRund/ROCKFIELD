@@ -26,7 +26,11 @@ export function btn(text,fn,className='',name=''){
   }
   return button
 }
-export const group=(names,index,fn)=>box('tabs',names.map((n,i)=>btn(n,()=>fn(i),i===index?'active':'')))
+export const group=(names,index,fn)=>box('tabs',names.map((n,i)=>{
+  const control=btn(n,()=>fn(i),i===index?'active':'')
+  control.setAttribute('aria-pressed',String(i===index))
+  return control
+}))
 export const modal=document.querySelector('dialog')
 export const close=()=>modal.close()
 export function popup(heading,...kids){

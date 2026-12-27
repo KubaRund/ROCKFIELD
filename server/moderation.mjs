@@ -48,7 +48,7 @@ export function personalReports(db,username,method,path,b){
   if(path==='/reports/options'&&method==='GET')return photoOptions(db,username)
   if(path==='/reports/photo-check'&&method==='POST'){
     only(b,['itemId','proof','sha256'])
-    authorizePhoto(db,username,b)
+    authorizePhoto(db,username,b,true)
     return {ok:true}
   }
   const remove=path.match(/^\/reports\/([a-f0-9-]+)\/photo$/)

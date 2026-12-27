@@ -21,7 +21,7 @@ export function photoOptions(db,username){
   return {photos:!!registry(db),subject:subjectOf(db,username)}
 }
 
-export function authorizePhoto(db,username,{itemId,proof,sha256}){
+export function authorizePhoto(db,username,{itemId,proof,sha256},preflight=false){
   const subject=subjectOf(db,username)
   const grants=registry(db)?.filter(g=>g.subject===subject&&g.itemId===itemId&&g.proof===proof)
   const g=grants?.length===1&&grants[0]
@@ -32,6 +32,8 @@ export function authorizePhoto(db,username,{itemId,proof,sha256}){
     try{if(instant(g.from)<=Date.now())until=instant(g.until)}catch{ /* invalid grants fail closed */ }
   }
   check(until>Date.now(),403,'Chybí nezávislé schválení této fotografie pro daný případ.')
+  if(preflight)check(!db.one('SELECT 1 FROM report_photo_uses WHERE subject=? AND reference=?',subject,digest(proof)),
+    409,'Doklad byl již použit. Zkontrolujte svá hlášení.')
   return until
 }
 

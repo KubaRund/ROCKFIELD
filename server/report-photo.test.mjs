@@ -71,6 +71,7 @@ test('only an explicitly permitted assignee may open private pixels with reason.
   put([grant])
   const {id}=await u('/reports',report)
   const path='/reports/'+id,photoPath=path+'/photo'
+  await u('/reports/photo-check',check,409)
   await u('/reports',report,409)
   assert.equal(count(),1)
   await mod(path,assignment,403)

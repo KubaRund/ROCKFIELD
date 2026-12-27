@@ -9,7 +9,7 @@ import {purgeExpired} from './report-photo.mjs'
 import {mapService} from './maps.mjs'
 import {readRegions,manageRegions} from './regions.mjs'
 import {readCollections,editCollections} from './collections.mjs'
-import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution,managePackages} from './distribution.mjs'
+import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution,managePackages,currentRelease} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
 const maxBytes=10*1024*1024
@@ -74,7 +74,11 @@ function route(db,req,url,b,test,registry,restricted) {
     const result=administration(db,who,method,path,b,test)
     if(path==='/state'){
       Object.assign(result,{restricted,capabilities:capabilities(who,registry,restricted)})
-      if(restricted)redactMedia(db,result,registry)
+      if(restricted&&who.role==='moderator'){
+        const scope=new Set(result.items.map(x=>x.id))
+        const current=currentRelease(db,registry,new Date().toISOString())
+        result.items=current?.items.filter(row=>scope.has(row.id))??[]
+      }else if(restricted)redactMedia(db,result,registry)
     }
     const publish=path.match(/^\/drafts\/([a-f0-9-]+)\/publish$/)
     if(restricted&&publish)authorizePublication(db,publish[1],registry)

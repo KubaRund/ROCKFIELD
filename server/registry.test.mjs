@@ -116,18 +116,25 @@ async function hierarchy(t){
   return {...api,grants}
 }
 
-test('withdrawing publication also closes direct submissions for the invisible item',async t=>{
-  const {user,put,a,get}=await hierarchy(t)
+test('withdrawing publication closes direct submissions and hides the moderator catalogue',async t=>{
+  const {user,put,a,get,staff}=await hierarchy(t)
+  const moderator=(await staff('scope_test','moderator',sourceRows[0].id)).call
+  assert.equal((await moderator('/state')).items.length,4)
   const {call}=await user('feedback_test')
   const b={itemId:sourceRows[3].id,type:'report',unknownTime:true,reason:'TEST',source:'TEST'}
   await call('/reports',b)
   const {version}=await get('/sync')
   await a('/packages',{version,action:'pause',reason:'TEST'})
   await call('/reports',b,404)
+  assert.deepEqual((await moderator('/state')).items,[])
   const current=await get('/sync')
   await a('/packages',{version:current.version,action:'resume',reason:'TEST'})
+  assert.equal((await moderator('/state')).items.length,4)
   put([])
   await call('/reports',b,404)
+  const state=await moderator('/state')
+  assert.deepEqual(state.items,[])
+  assert.equal(state.reports.length,1)
   assert.equal((await call('/reports')).reports.length,1)
   assert.equal((await a('/state')).reports.length,1)
 })

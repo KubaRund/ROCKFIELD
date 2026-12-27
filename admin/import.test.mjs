@@ -33,6 +33,20 @@ test('malformed, private, oversized and repeated headers are refused', () => {
   }
 })
 
+test('manual column choices preserve order, ignore extras and cannot override provenance',()=>{
+  const table=parseCSV('code\tzone\ttitle\textra\na1\toblast\tT-A\tunused','\t')
+  const manual=keys=>mapHeaders(table.headers,undefined,keys)
+  const mapping=manual(['id','kind','name',''])
+  const rows=reviewRows(table,mapping,[],options)
+  const [record]=selectedItems(rows,[{row:2}])
+  assert.equal(record.id,'a1')
+  assert.equal(record.kind,'area')
+  assert.equal(record.name,'T-A')
+  assert.equal(JSON.stringify(record).includes('unused'),false)
+  for(const bad of [['id','name','name',''],['','kind','name',''],['id','kind','name','proof'],
+    ['id','kind','name','rights'],['id','kind','name']])assert.throws(()=>manual(bad))
+})
+
 test('file is checked before decoding and must contain UTF-8 bytes', async () => {
   await assert.rejects(() => readCSV({ name: 'a.csv', size: 20e6 }), /MiB/)
   await assert.rejects(() => readCSV(new File([new Uint8Array([0xfe])], 'a.csv')), /UTF-8/)

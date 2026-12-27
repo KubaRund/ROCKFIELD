@@ -421,6 +421,22 @@ function exportView(){
  <button class="primary">Stáhnout JSON</button></form>`)
 }
 function imports(){
+ const columns=async control=>{
+   const output=$('#csv-columns')
+   output.replaceChildren()
+   const {file,sep}=control.form.elements
+   if(!file.files.length)return
+   const input=parseCSV(await readCSV(file.files[0]),sep.value)
+   const suggested=mapHeaders(input.headers)
+   const choices={'':'Vynechat',...labels}
+   output.innerHTML='<h3>Přiřazení sloupců</h3>'+
+     empty('Ověřte cílová pole podle prvních tří řádků. ID je povinné. Nepotřebné sloupce vynechte. Při změně oddělovače se výběr obnoví.')+
+     list(input.headers.map((title,n)=>{
+       const sample=input.rows.slice(0,3).map(cells=>e(cells[n].slice(0,80)||'—')).join(' · ')
+       return '<div class="grid"><div><strong>'+e(title)+'</strong><p><small>'+sample+'</small></p></div>'+
+        '<select name="fieldMap" aria-label="Sloupec '+e(title)+'">'+opt(choices,suggested[n])+'</select></div>'
+     }))
+ }
  if(!pending)return panel('Zdrojová sada',`<form class="stack" ${bind(parseBatch,'submit')}>
  ${!can('import')?note('V tomto režimu je povolen jen místní náhled CSV. Po nezávislé kontrole znovu načtěte oprávnění dávky.'):''}
  ${note('Pouze ověřené údaje s doloženým oprávněním ke zpracování a zveřejnění. Nezahrnujte osobní údaje.')}
@@ -432,10 +448,11 @@ function imports(){
  UTF-8, max. 100 řádků a 1 MiB. Vyžaduje se id. Nové záznamy musí obsahovat kind (area, sector, rock, route), name a kromě oblasti parentId. Nadřazená položka už musí být vydaná. Prázdné pole ponechá stávající hodnotu. Zdroj i datum kontroly se převezmou z formuláře.
  <p>Podporovaná pole</p><code>${Object.keys(labels).join(', ')}</code></details>
  <div class="tools">${Object.entries({...rights,export:'Právo exportu'}).filter(([k])=>k!=='online').map(([k,t])=>'<label><input type="checkbox" name="'+k+'">'+t+'</label>').join('')}</div>
- <div class="grid"><label>Oddělovač<select name="sep"><option value=";">Středník</option><option value=",">Čárka</option></select></label>
+ <div class="grid"><label>Oddělovač<select name="sep" ${bind(columns,'change')}><option value=";">Středník</option><option value=",">Čárka</option><option value="&#9;">Tabulátor</option></select></label>
  <label>Desetinná značka<select name="decimal"><option value=",">Čárka</option><option value=".">Tečka</option></select></label>
  <label>Jednotky délek<select name="units"><option value="m">Metry</option><option value="cm">Centimetry</option></select></label>
- ${text('file','Soubor CSV','file','accept=".csv" required')}</div>
+ ${text('file','Soubor CSV','file','accept=".csv" required '+bind(columns,'change'))}</div>
+ <div id="csv-columns" class="stack" aria-live="polite"></div>
  <button class="primary">Porovnat s katalogem</button></form>`)
  const {rows,batchId,table,mapping,settings,chosen}=pending
  const selection=()=>{
@@ -471,7 +488,7 @@ function imports(){
   if(confirm('Vytvořit návrhy? Počet položek · '+items.length))await send('/import',{items,batchId,reason:f.elements.reason.value,confirmed:true},'drafts')
  },'submit')}>
  ${note('Pouze vybrané řádky se uloží jako neveřejné návrhy. Po změně párování vyberte řádky znovu.')}
- <details><summary>Přiřazení sloupců</summary>${list(mapping.map((key,n)=>row(e(table.headers[n]),e(labels[key]))))}</details>
+ <details><summary>Přiřazení sloupců</summary>${list(mapping.map((key,n)=>row(e(table.headers[n]),e(labels[key]||'Vynecháno'))))}</details>
  ${list(rows.map(compare))}
  ${restricted()?'<div class="tools">'+btn('Zobrazit podklad pro registr',()=>showIntake(selection()))+
   btn('Ověřit oprávnění dávky',async()=>{
@@ -488,8 +505,7 @@ async function parseBatch(f){
  const form=new FormData(f)
  const {id,proof,source,checkedAt,expiresAt,file,sep,decimal,units}=Object.fromEntries(form)
  const table=parseCSV(await readCSV(file),sep)
- const mapping=mapHeaders(table.headers)
- if(mapping.includes(''))throw Error('Nepodporovaný sloupec. Použijte názvy uvedené v části Formát souboru.')
+ const mapping=mapHeaders(table.headers,undefined,form.getAll('fieldMap'))
  const settings={source,proof,verified:true,checkedAt:new Date(checkedAt+'Z').toISOString(),
    expiresAt:expiresAt?new Date(expiresAt+'Z').toISOString():undefined,
    rights:{online:true,offline:form.has('offline'),print:form.has('print'),share:form.has('share'),...(form.has('export')?{export:true}:{})},

@@ -18,6 +18,11 @@ const grade=r=>box('grade',r.grade||'?',fine(r.scale||'Stupnice neověřena'))
 const search=()=>btn([icon('logo'),filters.query||'Hledat oblast, skálu nebo cestu',icon('search')],showSearch,'search')
 const photoOk=p=>p.verified===true&&p.rights?.[guide.online?'online':'offline']&&/^data:image\/(png|jpeg);base64,/i.test(p.src)
 const photos=r=>(r?.photos||[]).filter(photoOk)
+const loadPhotos=rock=>guide.online&&rock?.photos?.some(p=>!p.src)&&btn('Načíst fotografie',async()=>{
+  await openPhotos(rock.id)
+  guide=loadGuide()
+  render()
+})
 function go(i){
   if(modal.open)close()
   detailId=null
@@ -128,7 +133,8 @@ function list(inMap=false){
     rocks.map(rock=>{
       const photo=photos(rock)[0]
       return card(row(fine(find(rock.parentId)?.name),personal.bookmark(rock)),title(rock.name),
-        warning(),!inMap&&mode===1&&(photo?el('img',{src:photo.src,alt:photo.alt}):fine('Fotografie chybí')),
+        warning(),!inMap&&mode===1&&(photo?[el('img',{src:photo.src,alt:photo.alt}),fine(photo.author,' · ',photo.license)]:
+          loadPhotos(rock)||fine('Fotografie chybí')),
         results.filter(r=>r.parentId===rock.id).map(routeRow))
     }),inMap?btn('Celý seznam',()=>go(1)):btn('Uložit offline',()=>go(2),'float'))
 }
@@ -190,9 +196,7 @@ function detail(r){
     row(btn('← Zpět',window.goBack),btn(rock?.name||'Skály',()=>{filters={scope:sector?.id};go(1)}),personal.bookmark(r)),
     row(el('h1',{},r.name),grade(r)),
     box('caution',warning(),rules),
-    box('noPrint',topo(rock,r),guide.online&&rock?.photos?.some(p=>!p.src)&&btn('Načíst fotografie',async()=>{
-      await openPhotos(rock.id);guide=loadGuide();render()
-    })),
+    box('noPrint',topo(rock,r),loadPhotos(rock)),
     card(info('Výchozí místo',sector?.approach),info('Přístup',rock?.access??sector?.access),info('Jištění',r.protection),
       info('Délka cesty',r.length!=null?r.length+' m':null),info('Popis',r.description),info('Sestup',r.descent??rock?.descent)),
     card('Zdroj · '+r.source,row('Změna zdroje',day(r.changedAt)),row('Kontrola',day(r.checkedAt)),row('Stažení',day(guide.downloadedAt))),

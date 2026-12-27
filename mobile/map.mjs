@@ -1,15 +1,20 @@
 import {el,btn,box,row,fine,icon,popup,close,read,save} from './ui.mjs'
 import {groups,bounds} from './guide.mjs'
 
-const options=read('map',{relief:false,lines:true,names:true})
+const options=read('map',{lines:true,names:true})
 const view={x:0,y:0,zoom:1}
 let expanded=false
 
 export function mapView({rocks,search,filters,choose,here,panel}){
   const canvas=box('coordinate'),points=box('points')
   const map=box('land',canvas,points)
-  const sheet=box('sheet',btn(expanded?'Sbalit seznam ↓':'Rozbalit seznam ↑',()=>toggle(!expanded),'grip'),panel)
-  function toggle(value){expanded=value;sheet.classList.toggle('up',value)}
+  const grip=btn('',()=>toggle(!expanded),'grip')
+  const sheet=box('sheet',grip,panel)
+  function toggle(value){
+    expanded=value
+    grip.textContent=value?'Sbalit seznam ↓':'Rozbalit seznam ↑'
+    sheet.classList.toggle('up',value)
+  }
   toggle(expanded)
   let clusters
   const draw=()=>{

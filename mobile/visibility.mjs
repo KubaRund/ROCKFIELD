@@ -1,3 +1,4 @@
+import {notice} from './guide.mjs'
 // Recheck publication conditions at display time, including old local copies.
 const kinds = ['area', 'sector', 'rock', 'route']
 const hasText = value => typeof value === 'string' && value.trim().length > 0
@@ -51,5 +52,5 @@ export function isCurrent(chain, online, now = Date.now()) {
   return online === true && chain.length > 0 && chain.every(item =>
     item.verified === true && !item.stale && Date.parse(item.checkedAt) <= now &&
     (item.expiresAt == null || Date.parse(item.expiresAt) > now) &&
-    !item.restrictions?.some(rule => rule.conflict === true))
+    !item.restrictions?.some(rule => notice(rule,true,now).status==='Neověřeno'))
 }

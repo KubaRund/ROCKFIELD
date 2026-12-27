@@ -250,6 +250,8 @@ export function studio({all,find,go,openRoute,render}){
     const field=inp('Pole'),value=inp('Navržená změna'),reason=inp('Důvod'),source=inp('Zdroj'),observed=inp('','','datetime-local')
     catalogPopup(correction?'Návrh opravy':'Hlášení z terénu',r.name,correction&&[field,value],reason,source,label('Čas pozorování',observed),btn('Náhled',()=>{
       if(!reason.value||!source.value||(correction&&(!field.value||!value.value)))throw Error('Doplňte povinné údaje')
+      if(!correction&&!observed.value)throw Error('Doplňte čas pozorování')
+      if(observed.value&&Date.parse(observed.value)>Date.now())throw Error('Čas pozorování je v budoucnosti')
       const body={itemId:r.id,type,field:field.value,value:value.value,reason:reason.value,source:source.value,
         observedAt:observed.value?new Date(observed.value).toISOString():''}
       catalogPopup('Předat k moderaci',r.name,card(body.field,body.value,body.reason,fine(body.source,' · ',body.observedAt||'Bez data')),
@@ -316,10 +318,13 @@ export function studio({all,find,go,openRoute,render}){
     btn('Náhled sdílení',()=>{
       const text=inp('Vlastní zpráva')
       const items=ids.map(find).filter(shareable)
-      const choices=items.map(()=>el('input',{type:'checkbox',checked:true}))
-      catalogPopup('Sdílet výběr',items.map((r,i)=>label(r.name,choices[i])),text,btn('Náhled',()=>{
+      const choices=items.map(()=>el('input',{type:'checkbox'}))
+      catalogPopup('Sdílet výběr',fine('Zaškrtněte cesty, které chcete sdílet. Úkoly, deník a fotografie zůstanou v telefonu.'),
+        !getBase().startsWith('https://')&&fine('Místní server · přidají se pouze názvy bez odkazů.'),
+        items.map((r,i)=>label(r.name,choices[i])),text,btn('Náhled',()=>{
         const base=getBase()
         const chosen=items.filter((_,i)=>choices[i].checked)
+        if(!chosen.length&&!text.value.trim())throw Error('Vyberte cestu nebo napište zprávu')
         recheck(chosen)
         const msg=selection(chosen,text.value,base.startsWith('https://')?base:'')
         catalogPopup('Náhled sdílení',el('pre',{},msg),btn('Sdílet',()=>{recheck(chosen);return share(msg)},'primary'))

@@ -231,3 +231,10 @@ body{grid-template-rows:auto minmax(0,1fr) auto auto}
   .rf-title .grade{font-size:2rem}
   .rf-detail .card,.caution{box-shadow:none;border:1px solid black}
 }
+#brand{gap:6px;padding-block:calc(3px + env(safe-area-inset-top)) 2px}
+#brand button{font-size:.81rem;padding:4px 10px;flex-shrink:0}
+body[data-theme=sun] :is(button,input,select,summary){min-height:var(--tap)}
+body[data-theme=sun] :is(.stack,.chips,.card,.rf-trip){gap:14px}
+body[data-theme=sun] :is(.row,.chips,.tabs) button{padding-block:12px}
+body[data-theme=sun] :is(:focus-visible){outline:3px solid white;outline-offset:3px}
+body[data-theme=sun] :is(.warning,.rule,.caution) small{color:inherit}

@@ -99,6 +99,38 @@ test('mobile entry · internal API fixtures only',{skip:!process.env.RF_PLAYWRIG
   assert.equal(await p.locator('main').evaluate(el=>el.scrollWidth>el.clientWidth+1),false)
   })
 
+  await scenario('F17 preserves an unavailable grade and explains why a saved filter is empty',async({p,button,rows,publish,refresh})=>{
+    await button('Skály').click()
+    await button('Filtry').click()
+    await button('TEST 6+').click()
+    await p.getByPlaceholder('Název předvolby').fill('TEST dřívější stupeň')
+    await button('Uložit filtr jako předvolbu').click()
+    await button('Vymazat',p.getByRole('dialog')).click()
+    rows[3].grade='6'
+    publish(rows[3])
+    await refresh()
+    await button('Filtry').click()
+    await button('TEST dřívější stupeň').click()
+    assert.match(await p.locator('main').innerText(),/Nedostupné podmínky · TEST 6\+/)
+    assert.match(await p.locator('main').innerText(),/Žádné výsledky/)
+  })
+
+  await scenario('F07, F31–33 show provenance by level and version numbers for the last change',async({p,button,rows,publish,refresh})=>{
+    rows[1].source='TEST pouze sektor'
+    rows[1].approach='TEST začátek'
+    publish(rows[1])
+    await refresh()
+    await button('Skály').click()
+    await button(/^6 .*TEST druhá/).click()
+    await p.getByText('Výchozí místo',{exact:true}).click()
+    await p.getByText('Změny v katalogu',{exact:true}).click()
+    const text=await p.locator('main').innerText()
+    assert.match(text,/TEST začátek/)
+    assert.match(text,/TEST pouze sektor/)
+    assert.match(text,/Vydání 1 → 2/)
+    assert.match(text,/Výchozí místo/)
+  })
+
   await scenario('comparison hides disputed protection but keeps current values',async({p,button})=>{
     await button('Skály').click()
     await button('Porovnat').click()

@@ -14,6 +14,14 @@ const permittedPhoto=p=>usable(p)&&p.rights.offline
 const unexpired=x=>!x.expiresAt||Date.now()<Date.parse(x.expiresAt)
 const parents={sector:'area',rock:'sector',route:'rock'}
 
+const descriptions={source:'Zdroj',approach:'Výchozí místo',name:'Název',access:'Přístup',restrictions:'Omezení',
+  protection:'Jištění',length:'Délka',descent:'Sestup',description:'Popis',photos:'Snímky a topo',
+  grade:'Stupeň',scale:'Stupnice',gradeOrder:'Řazení stupňů',lat:'Poloha',lon:'Poloha',visibility:'Přesnost polohy',
+  parentId:'Zařazení',aliases:'Další názvy',rights:'Oprávnění',changedAt:'Datum změny',checkedAt:'Kontrola',expiresAt:'Platnost'}
+function comparable(row,key){
+  if(key!=='photos')return row[key]
+  return (row.photos||[]).map(({src,...meta})=>meta)
+}
 export function merge(previous,delta){
   if(!Number.isSafeInteger(delta.version)||delta.version<previous.version||
       !Array.isArray(delta.items)||!Array.isArray(delta.deleted)) throw Error('Neplatná verze.')
@@ -29,13 +37,15 @@ export function merge(previous,delta){
     if(!valid(obj)||!obj.name||!Number.isInteger(obj.revision))throw Error('Nedoložená položka.')
     const old=map.get(obj.id)
     if(previous.version){
-      const diff=old?Object.keys({...old,...obj}).filter(k=>JSON.stringify(old[k])!==JSON.stringify(obj[k])):[]
+      const diff=old?[...new Set(Object.keys({...old,...obj}).filter(k=>k!=='revision'&&
+        JSON.stringify(comparable(old,k))!==JSON.stringify(comparable(obj,k))).map(k=>descriptions[k]||'Další údaj'))]:[]
       changes.push((old?'Změna':'Přidáno')+' · '+obj.name+(diff.length?' ('+diff.join(', ')+')':''))
     }
     const photos=(obj.photos||[]).filter(usable).map(p=>({...p,lines:(p.lines||[]).filter(l=>l.verified===true)}))
     map.set(obj.id,{...obj,photos})
     delete packs[obj.id]
   }
+  if(previous.version&&changes.length)changes.unshift('Vydání '+previous.version+' → '+delta.version)
   const items=[...map.values()]
   for(const r of items){
     if(r.kind==='area'? r.parentId!=null : !parents[r.kind]||map.get(r.parentId)?.kind!==parents[r.kind])

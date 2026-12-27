@@ -97,7 +97,17 @@ function showFilters(){
 }
 function chips(){
   const remove=(text,fn)=>btn(text+' ×',()=>{fn();render()},'chip')
+  const all=byKind('route')
+  const missing=(filters.grades||[]).filter(g=>!all.some(r=>gradeKey(r)===g))
+  if(filters.scope&&!find(filters.scope))missing.push('oblast nebo sektor')
+  if(filters.rocks?.some(id=>!find(id)))missing.push('skála ve výřezu')
+  if(filters.range){
+    const [scale,lo,hi]=filters.range
+    if(!all.some(r=>r.scale===scale&&r.gradeOrder?.includes(lo)&&
+      r.gradeOrder.indexOf(hi)>=r.gradeOrder.indexOf(lo)))missing.push(filters.range.join(' · '))
+  }
   return box('chips',btn([icon('layers'),'Filtry'],showFilters),
+    !!missing.length&&box('warning','Nedostupné podmínky · '+missing.join(', ')),
     (filters.grades||[]).map(g=>remove(g,()=>filters.grades=filters.grades.filter(x=>x!==g))),
     filters.range&&remove(filters.range.join(' · '),()=>delete filters.range),
     filters.rocks&&remove('Výřez',()=>delete filters.rocks),
@@ -176,7 +186,8 @@ function detail(r){
   const rock=find(r.parentId),sector=find(rock.parentId),area=find(sector.parentId)
   const chain=[area,sector,rock,r]
   const current=isCurrent(chain,guide.online)
-  const info=(key,value)=>el('details',{},el('summary',{},key),el('p',{},value??'Bez údaje'))
+  const info=(key,value,record)=>el('details',{},el('summary',{},key),el('p',{},value??'Bez údaje'),
+    record&&fine('Zdroj · ',record.source,' · změna ',day(record.changedAt),' · kontrola ',day(record.checkedAt)))
   const rules=chain.map((i,index)=>box('rule',el('b',{},['Oblast','Sektor','Skála','Cesta'][index]+' · '+i.name),
     i.restrictions?.length?i.restrictions.map(item=>{
       const n=notice(item,current)
@@ -198,10 +209,10 @@ function detail(r){
     caution,
     !current&&fine(guide.online?'Aktuálnost údajů nelze ověřit.':'Bez připojení · aktuálnost nelze ověřit.'),
     box('rf-facts',box('noPrint',photoPanel(rock,r)),
-      box('rf-fields',info('Přístup',access??'Neověřeno'),info('Jištění',current?r.protection:'Neověřeno'),
+      box('rf-fields',info('Přístup',access??'Neověřeno',rock.access!=null?rock:sector),info('Jištění',current?r.protection:'Neověřeno',r),
         info('Délka cesty',!current?'Neověřeno':r.length!=null?r.length+' m':null))),
-    card(info('Výchozí místo',current?sector.approach:'Neověřeno'),
-      info('Popis',current?r.description:'Neověřeno'),info('Sestup',current?r.descent??rock.descent:'Neověřeno')),
+    card(info('Výchozí místo',current?sector.approach:'Neověřeno',sector),
+      info('Popis',current?r.description:'Neověřeno',r),info('Sestup',current?r.descent??rock.descent:'Neověřeno',r.descent!=null?r:rock)),
     box('card rf-source',el('strong',{},'Zdroj · '+r.source),row('Změna zdroje',day(r.changedAt)),row('Kontrola',day(r.checkedAt)),row('Stažení',day(guide.downloadedAt))),
     box('noPrint',el('details',{},el('summary',{},'Změny v katalogu'),guide.changes?.length?guide.changes.map(c=>el('p',{},c)):'Bez srovnání'),
       box('chips',btn('Navrhnout opravu',()=>personal.report(r,'correction')),btn('Hlášení z terénu',()=>personal.report(r,'report')),

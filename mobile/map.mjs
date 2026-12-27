@@ -144,7 +144,7 @@ function drawer(panel) {
     if (!dragged || !e.detail) toggle(!expanded)
     dragged = false
   }, 'rf-grip')
-  const sheet = box('rf-sheet', grip, panel)
+  const sheet = box('rf-sheet', grip, box('warning',icon('warn'),'Přístup a omezení neověřeny'), panel)
   function toggle(value) {
     expanded = value
     sheet.classList.toggle('expanded', value)

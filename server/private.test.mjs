@@ -38,7 +38,9 @@ test('moderation cannot update catalogue or act outside assigned area',async t=>
   const {staff,user,client}=await setup(t)
   const a=(await user('alice')).call
   const mod=(await staff('moderator','moderator','A')).call
-  const report={itemId:'R',type:'report',field:'',value:'',reason:'DEMO',source:'DEMO',observedAt:''}
+  const report={itemId:'R',type:'report',field:'',value:'',reason:'DEMO',source:'DEMO',observedAt:new Date().toISOString()}
+  await a('/reports',{...report,observedAt:''},422)
+  await a('/reports',{...report,observedAt:new Date(Date.now()+3600000).toISOString()},422)
   const {id}=await a('/reports',report)
   const other=await a('/reports',{...report,itemId:'X'})
   await mod('/reports/'+other.id,{status:'assigned',comment:'x'},403)

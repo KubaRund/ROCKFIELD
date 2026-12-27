@@ -168,6 +168,37 @@ test('mobile entry · internal API fixtures only',{skip:!process.env.RF_PLAYWRIG
     assert.doesNotMatch(await p.locator('body').innerText(),/TEST druhá/)
   })
 
+  await scenario('F02 fixed caution, F06 clear and disable history, F12 local return point',async({p,button})=>{
+    const sheet=p.locator('.rf-sheet')
+    assert.equal(await sheet.locator(':scope > .warning').count(),1)
+    await button('Rozbalit seznam ↑').click()
+    await sheet.locator('.results').evaluate(el=>el.scrollTop=el.scrollHeight)
+    assert.equal(await sheet.locator(':scope > .warning').isVisible(),true)
+    await button('Celý seznam').click()
+    const recent=()=>p.getByRole('dialog').getByRole('button',{name:'TEST druhá',exact:true}).count()
+    for(const n of [1,0]){
+      await button(/^6 .*TEST druhá/).click()
+      await button(/Zpět/).click()
+      await button(/Hledat oblast/).click()
+      assert.equal(await recent(),n)
+      if(n){
+        await button('Vymazat historii').click()
+        await button('Vypnout historii').click()
+      }
+      await button('Zavřít').click()
+    }
+    await p.context().grantPermissions(['geolocation'])
+    await p.context().setGeolocation({latitude:0,longitude:0})
+    const writes=[]
+    p.on('request',req=>{if(req.method()!=='GET')writes.push(req.method())})
+    await button('Offline').click()
+    await button('Připnout mou polohu').click()
+    await p.getByText('0.00000 / 0.00000').waitFor()
+    await button('Smazat bod').click()
+    await p.getByText(/Bez bodu/).waitFor()
+    assert.deepEqual(writes,[])
+  })
+
   await scenario('grade choice is announced and retains keyboard focus',async({p,button})=>{
     await button('Skály').click()
     await button('Filtry').click()

@@ -8,7 +8,7 @@ test('moderation checks the prior revision and records actor without exposing th
   const {staff,user}=await setup(t)
   const {call}=await staff('checker','moderator','A')
   const reporter=await user('reporter')
-  const {id}=await reporter.call('/reports',{itemId:'R',type:'report',reason:'test',source:'test'})
+  const {id}=await reporter.call('/reports',{itemId:'R',type:'report',reason:'test',source:'test',observedAt:new Date().toISOString()})
   const url='/reports/'+id
   const body={status:'assigned',comment:'one',revision:0}
   await call(url,body)

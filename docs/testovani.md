@@ -16,7 +16,7 @@ Pro správu založte v další konzoli dva oddělené testovací přístupy pomo
 4. Vydání zkontroluje před zápisem celou sadu v transakci. Další čtení kontroluje oprávnění znovu. Při chybě registru se pozastaví celá dotčená sada. Offline telefon se o odvolání dozví až po spojení. Zastaralé informace nejsou potvrzením přístupu.
 5. Při otevření, návratu do aplikace a přibližně po minutě v popředí si telefon vyžádá změněné položky a ID stažených záznamů. Způsobilá místní kopie prochází kontrolou verze a otisků. Nastavení přenosu okolí je v kartě **Offline**. Obsah a číslo APK mají oddělené verze. Aktualizaci APK musí uživatel nainstalovat.
 
-Režim pro vydávání přijímá pouze doložené textové položky podle D05. Prohlížení CSV v administraci neprovádí import. Hromadný přenos, export, fotografie a topa blokuje i server. Syntetické vstupy pro tyto operace jsou vyhrazeny automatickým testům s oddělenou databází.
+Import a přijetí snímků vyžadují zvláštní [souhlasy v registru](server.md) ještě před uložením návrhů. Náhled CSV sám nic neimportuje. Textový export vlastníka vyžaduje nový kód a práva pro celý řetězec. Syntetické vstupy jsou vyhrazeny automatickým testům s oddělenou databází. Bez reálného katalogu lze po připojení vyzkoušet [mapu ČÚZK](mapy.md) a [soukromý deník](offline.md).
 
 ## Android
 

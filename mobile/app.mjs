@@ -152,7 +152,7 @@ function list(inMap=false){
     rocks.map(rock=>{
       const sector=find(rock.parentId)
       return box('card rf-rock',row(box('',fine(sector?.name),title(rock.name)),personal.bookmark(rock)),
-        warning(),!inMap&&mode===1&&photoPanel(rock),
+        !inMap&&warning(),!inMap&&mode===1&&photoPanel(rock),
         results.filter(r=>r.parentId===rock.id).map(routeRow))
     }),inMap?btn('Celý seznam',()=>go(1)):btn('Uložit offline',()=>go(2),'float'))
 }
@@ -258,7 +258,8 @@ function renderPage(){
     main.className='rf-start'
     const configured=!!getBase()
     const heading=guide.online?'Katalog je prázdný':configured?'Katalog není dostupný':'Připojte průvodce'
-    const description=guide.online?'Ověřené skály a cesty se tu objeví po vydání.':
+    const description=guide.withdrawn?'Vydání pozastaveno. Podklady byly staženy z nabídky. Přístup a omezení nelze ověřit.':
+      guide.online?'Ověřené skály a cesty se tu objeví po vydání.':
       configured?'Zkontrolujte připojení a zkuste znovu načíst katalog.':'Zadejte adresu serveru v profilu. Pro otevření průvodce účet nepotřebujete.'
     main.append(pageHeader,
       box('empty',icon(tab===0?'map':'rock'),title(heading),el('p',{},description),
@@ -291,13 +292,13 @@ function renderPage(){
 }
 async function refreshNow() {
   await sync()
-  toast(guide.online?'Katalog načten':'Katalog se nepodařilo načíst')
+  toast(guide.withdrawn?'Vydání pozastaveno':guide.online?'Katalog načten':'Katalog se nepodařilo načíst')
 }
 let updating=false
 let expiryTimer
 function updateGuide(raw,force=false){
   const next=visibleGuide(raw)
-  const changed=guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
+  const changed=guide.withdrawn!==next.withdrawn||guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
     next.items.some((x,i)=>{
       const old=guide.items[i]
       return x.id!==old.id||x.revision!==old.revision||x.stale!==old.stale||

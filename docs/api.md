@@ -13,6 +13,8 @@ Chyby jsou HTTP 4xx/5xx s {error:string}. Authorization: Bearer, oprávnění sp
 - POST /reports {itemId,type:"report"|"correction",field,value,reason,source,observedAt} → {id}. Volitelné pole jako prázdný řetězec. Pozorování neovlivní pravidla.
 - POST /polls {title,options:string[],invitees:string[]} → {id}. GET /polls → {polls:[{id,title,options,invitees,owner,votes}]}, votes je objekt uživatelských jmen na vybranou možnost. PUT /polls/:id {vote:string} nebo {invitees:string[]}, DELETE /polls/:id. Soukromé, pouze s účtem.
 - POST /admin/login {username,password,otp} → {token,username,role}. Podrobná rozhraní správy v dokumentaci serveru.
+- POST /admin/tasks {itemId,field,priority,due,assignee,reason} založí pracovní kontrolu. POST /admin/tasks/:id přijímá revision a status. Vlastník přidává důvod a může upravit assignee a due. Stavové hodnoty jsou open, waiting, done, closed. Úkoly jsou pouze v oprávněném /admin/state.
+- POST /map {lat,lon,span,terrain} žádá [jeden výřez ČÚZK](mapy.md) bez přihlášení. Parametr span udává stranu v projekci EPSG 3857, přípustné hodnoty jsou 800, 1600, 3200, 6400 a 12800. Volitelná vrstva výšek je bez platných dat null.
 
 ## Item
 

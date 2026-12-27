@@ -366,7 +366,7 @@ export function offlineView(container,snapshot,selectedIds,onChange){
   const ids=new Set(local.items.filter(x=>x.kind==='route'&&selectedIds.includes(x.id)).map(x=>x.parentId))
   const selection=rocks.filter(x=>ids.has(x.id)||selectedIds.includes(x.id))
   const size=selection.reduce((n,x)=>n+(Object.hasOwn(local.packs,x.id)?0:packageSize(x)),0)
-  const status=node('p',lastError || (snapshot.online?'Připojeno':local.expired?
+  const status=node('p',snapshot.withdrawn?'Vydání pozastaveno · omezení neověřena':lastError || (snapshot.online?'Připojeno':local.expired?
     'Termín kontroly uplynul · omezení neověřena':'Bez spojení · omezení neověřena'))
   status.setAttribute('role','status')
   const mb=n=>(n/1048576).toLocaleString('cs',{maximumFractionDigits:3})+' MB'
@@ -403,7 +403,8 @@ export function offlineView(container,snapshot,selectedIds,onChange){
   container.replaceChildren(status,card(node('h3','V telefonu'),
     node('p','Verze '+snapshot.version+' · '+local.items.length+' povolených položek'),
     node('small',snapshot.downloadedAt?'Staženo '+new Date(snapshot.downloadedAt).toLocaleString('cs'):'Katalog dosud nebyl stažen.'),
-    node('p','Balíčky '+mb(stored(local))+' z '+opts.limit+' MB'),test,
+      node('p','Balíčky '+mb(stored(local))+' z '+opts.limit+' MB'),
+      node('small',paused?'Stahování je pozastavené. Pro další přenos stiskněte Pokračovat.':''),test,
     button('Aktualizovat',async()=>{await autoDownload(await refreshGuide());onChange()})),
     card(node('h3','Výběr ze seznamu'),node('p',selection.length+' skal · navíc '+mb(size)),
       node('small','Text se obnovuje s katalogem. Balíčky zahrnují dostupné snímky a ověřené linie. Mapové dlaždice se do balíčků neukládají. Nový výběr nahradí čekající frontu.'),

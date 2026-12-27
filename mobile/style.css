@@ -102,6 +102,8 @@ img{max-width:100%;border-radius:8px}
 .rf-empty h1{font-size:1.45em}
 .rf-empty p{margin:4px 0 12px;color:var(--muted)}
 .rf-sheet{position:absolute;inset:59% 0 0;background:var(--paper);box-shadow:0 -4px 15px #18332716;border-radius:22px 22px 0 0;display:grid;grid-template-rows:auto minmax(0,1fr)}
+.rf-sheet{grid-template-rows:auto auto minmax(0,1fr)}
+.rf-sheet>.warning{margin:0 14px 6px;padding:5px 10px}
 .rf-sheet.expanded{top:0}
 .rf-atlas:has(.expanded) .rf-frame{visibility:hidden}
 .rf-sheet .results{overflow:auto;overscroll-behavior:contain;padding:0 14px 18px;margin:0}

@@ -19,4 +19,4 @@ Větev `rockfield/android-ui` vychází z [rozhraní v1](api.md). Vstupem je ste
 
 ## Hranice
 
-Android chrání obsah okna proti snímání. Snímky z Chromu proto zachycují rozhraní bez systémových lišt telefonu. TalkBack, snímač polohy, tisková služba a dotyk v rukavicích vyžadují další kontrolu na telefonu. Systémová písma zastupují nedostupné řezy návrhové tabule. Vydávání fotografií a topa zůstává uzavřené. Podkladové mapy ani 3D terén nejsou součástí tohoto sestavení.
+Android chrání obsah okna proti snímání. Snímky z Chromu proto zachycují rozhraní bez systémových lišt telefonu. TalkBack, snímač polohy, tisková služba a dotyk v rukavicích vyžadují další kontrolu na telefonu. Systémová písma zastupují nedostupné řezy návrhové tabule. V sestavení 0.2.0 jsou fotografie a topo podmíněny [nezávislým schválením](server.md). [Mapa a 3D terén](mapy.md) se načítají na žádost i bez katalogu.

@@ -1,24 +1,61 @@
-# Stav testovací verze 0.1.0
+# Stav místní testovací verze 0.2.0
 
-K 27. prosinci 2026 lze lokálně spustit Android, webového klienta, administraci i API se SQLite. Nejde o produkční vydání. Tabulka používá označení ze [schváleného návrhu](funkce.md). U funkcí závislých na obsahu popisuje chování ověřené na oddělených testovacích datech. Běžný katalog je prázdný.
+Android, mobilní web, redakce a server se SQLite běží místně. **Katalog zůstává prázdný.** Žádné skutečné skály, cesty, obrázky ani zákresy nebyly převzaty. ČÚZK poskytuje na vyžádání skutečný topografický výřez a výškový model. Nejde o potvrzení přístupu.
 
-| Funkce | Co je v sestavení | Hranice |
+## Jednotlivé volby
+
+Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí konkrétní chování a místo, kde ho lze zkontrolovat. Průchody vyžadující katalog používají výhradně interní testovací vstupy mimo APK a běžný server. Úspěch automatického testu nedokládá pravost lokality. Názvy kontrol bez cesty odkazují na soubory ve složce [tests](../tests) s příponou `.test.mjs`.
+
+| Kód | Chování a hranice | Kontrola |
 | --- | --- | --- |
-| F01–06 | Skupiny bodů, vysouvací panel, hledání bez diakritiky, sdílený výběr, potvrzení výřezu a historie. | Zobrazení ověřených bodů v souřadnicové síti s volbou popisků a mřížky. Bez mapových dlaždic a 3D terénu. |
-| F07 | Detail přístupu ukazuje dostupné údaje odděleně od omezení. | Chybějící údaje se nedoplňují odhadem. |
-| F08–12 | Místní kopie povolených textů, výběr skal, test čitelnosti, velikost, odebrání příloh, soukromý bod návratu. | Přenos se obnovuje po položkách. Textový katalog se aktualizuje nezávisle na dodatečných balíčcích. Nejde o obnovu uprostřed souboru. |
-| F13–17 | Přesné stupně, oddělené stupnice, rozsah s doloženým řazením, porovnání dvou cest a předvolby. | Bez převodů mezi stupnicemi. |
-| F19–23 a F42 | V izolovaných testech funguje galerie, vrstvy, zvětšení, vazba linií, číslování, původ a zámek posunu. | Publikace fotografií a topa je blokovaná. Nelze použít na skutečné podklady. |
-| F24–30 | Osobní snímek u zápisu, pokusy, přelezy, poznámky, záložky, historie, štítky, sezóna a záloha s náhledem konfliktů. | Fotografie u zápisu se zmenší na nejvýše 800 px na delší straně. Místní kapacitu omezuje úložiště WebView. |
-| F31–34 a F45 | Zdroj a stáří, omezení po úrovních, přehled změn, podání hlášení a oprav s oddělenou moderací. | Zveřejnění vyžaduje samostatný návrh, kontrolu a oprávnění. Připojování důkazních souborů k hlášení není hotové. |
-| F37 | Režim se zvýšeným kontrastem a většími tlačítky. | Čitelnost na slunci a ovládání v rukavicích čekají na terénní zkoušku. |
-| F43–44, F46–47 | Plán s pořadím, náhled sdílení, soukromé hlasování a kopírování úkolů. | Hlasování potřebuje účty a připojení. Odkazy na místní server fungují jen tam, kde je dostupný. |
-| Okolí | Automatický výběr podle polohy až po zapnutí. Lze měnit okruh, limit i požadavek na Wi-Fi. | Pouze při používání aplikace. Bez povolení k poloze na pozadí. Bez povolených příloh není co stahovat navíc. |
-| Profil | Volitelný účet, přenos vybraných zápisů po potvrzení, zachování konfliktů, odpojení a výmaz. | Synchronizace je ruční. Fotografie se nepřenášejí. |
-| D13 | Strom, formuláře, skupiny polí, oddělená kontrola a publikace, archiv, obnova návrhem, role, audit a moderace. | [Rozsah a mezery administrace](admin-use.md). Příjem obrazů, topa, import a export zůstávají uzavřené. |
+| F01 | Překrývající se značky tvoří stoh s výběrem členů. Bez povolených souřadnic se značka nezobrazí. | viewport, geo |
+| F02 | Panel lze táhnout i otevřít tlačítkem. Varování má vlastní řádek mimo posouvaný seznam. | guide-entry |
+| F03 | Hledání rozpozná název bez diakritiky, zachová původní zápis, skálu a sektor. | guide-entry, mobile/guide |
+| F04 | Mapa a seznam drží společné filtry a výběr cest. | guide-entry |
+| F05 | Posun mění zobrazení. Až Hledat zde omezí výsledky na výřez. | guide-entry, viewport |
+| F06 | Posledních deset otevřených cest lze vymazat a další ukládání vypnout. | guide-entry |
+| F07 | Výchozí místo a přístup mají vlastní řádky se zdrojem. Přístup při nejistotě zůstává neověřený. | guide-entry, visible-guide |
+| F08 | Výběr ukáže odhad prostoru, počty snímků a linií po skalách. Text se aktualizuje zvlášť. | mobile-media, qa |
+| F09 | Zkouška čte místní kopii, ověřuje otisky, otevírá snímky a vypisuje chybějící údaje. | mobile-media |
+| F10 | Přílohy lze odebrat po skalách. Deník zůstane beze změny. | qa |
+| F11 | Fronta přežije restart a naváže po dokončených skalách. Přerušený soubor se přenese znovu. | mobile-media |
+| F12 | Ručně připnutý bod návratu zůstane v zařízení a lze jej smazat. Bez trasování. | guide-entry, simulovaná poloha |
+| F13 | Přesná volba zohlední znaménko. | guide-entry, mobile/guide |
+| F14 | Neznámá stupnice se označí přímo u stupně. | mobile/guide, mobile/app |
+| F15 | Rozmezí vyžaduje doložené pořadí stejné stupnice. Převody se neprovádějí. | mobile/guide |
+| F16 | Porovnání dvou cest vedle sebe zachová nejistotu a mezery. | guide-entry |
+| F17 | Předvolba zachová filtr a vypíše nedostupné podmínky i po nové revizi. | guide-entry |
+| F19 | Podklad lze zobrazit samostatně nebo s ověřeným topem. | topo, server/registry |
+| F20 | Zvětšení a návrat na celek tlačítky i dotykem. | topo |
+| F21 | Výběr linie a řádku je propojený jen u ověřené vazby na cestu téže skály. | topo, server/registry |
+| F22 | Linie i odpovídající položka nesou číslo a vzor. | topo |
+| F23 | Původ zahrnuje citaci, autora, licenci a dostupné datum snímku. | topo, admin/operations |
+| F24 | Vlastní snímek u zápisu se zmenší a nově zakóduje. Nepřenáší se se synchronizací deníku. | mobile-private, mobile-sync |
+| F25 | Pokus, přelez nebo poznámku lze vytvořit i bez účtu a bez cesty. | mobile-journey, mobile-private |
+| F26 | Záložku lze vrátit. Nevyvolá stažení. | mobile-private |
+| F27 | Historie projektu u cesty řadí vlastní zápisy podle data. | mobile-private |
+| F28 | Deník filtruje podle vlastních štítků. | mobile-private |
+| F29 | Souhrn rozlišuje dny, přelezy, pokusy a nedatované záznamy. | mobile-private |
+| F30 | Obnově předchází kontrola duplicit a konfliktů. Záloha je čitelný soubor včetně osobních snímků. | mobile-private |
+| F31 | Detail rozlišuje datum zdroje, kontroly a stažení. Chybějící datum se neodhaduje. | guide-entry |
+| F32 | Omezení mají vlastní úroveň, zdroj, časy a stav. Při výpadku, rozporu či expiraci neslibují volný přístup. | visible-guide, mobile-field, qa |
+| F33 | Přehled uvádí čísla posledních dvou porovnaných vydání a změněná pole. Po úplném načtení bez předchozí verze změny neodhaduje. | guide-entry |
+| F34 | Hlášení má čas pozorování i přijetí a samostatnou moderaci. Přílohy hlášení zatím chybí. | mobile-private, server/private |
+| F37 | Terénní přepínač zvětší prvky a zvýší kontrast, vrátí předchozí motiv. Reálné slunce a rukavice čekají na zkoušku. | mobile-field |
+| F42 | Zámek omezuje posun jen u obrazu a má viditelné odemknutí. | topo |
+| F43 | Pořadí plánu upraví šipky. Plán neurčuje trasu. | mobile-private |
+| F44 | Po náhledu se předají vybrané veřejné položky a vlastní zpráva. Odkazy vyžadují dostupnou adresu HTTPS. | mobile-private, guide-entry |
+| F45 | Návrh opravy má pole, novou hodnotu, důvod a zdroj. Moderace sama nemění katalog. | mobile-private, admin/operations |
+| F46 | Hlasování je pouze pro účty s pozváním. Vlastník může pozvání zrušit. | mobile-private, server/private |
+| F47 | Šablona úkolů přidává neodškrtnuté kopie. | mobile-private |
 
-## Jak číst výsledky
+## Další ověřené toky
 
-Automatická přejímka prochází přes samostatná přihlášení správce a kontrolora, vydání se soukromým zkušebním registrem, stažení změny i odebrání oprávnění. Kontroluje také prázdný start, základní oddělení účtů a změny bez sítě. Nevypovídá o pravosti žádné lokality.
+- [Okolí a profil](offline.md) fungují po souhlasu v popředí. Poloměr, limit místa a Wi-Fi platí pro přílohy skal. Automatická synchronizace vybraných textových zápisů vyžaduje potvrzení pro dané přihlášení. Při konfliktu se zastaví. Místní deník po odhlášení zůstává na zařízení.
+- [Mapa a terén](mapy.md) využívají jeden vyžádaný výřez ZTM a volitelný model DMR 5G. Uživatel může uložit jednu kopii pro použití bez sítě. Přepnutí 2D a 3D bylo ověřeno na skutečném výřezu. Nejde o automatickou offline mapu celého okolí.
+- [Správa](admin-use.md) podporuje ruční redakci, revize polí, nezávislé schválení, import, textový export, moderaci, termíny, dočasná oprávnění a audit. [Server](server.md) vynucuje samostatné souhlasy registru a umožňuje prověřit, pozastavit nebo obnovit celé vydání. Přímý dotaz na API má stejné podmínky jako formulář.
+- **Přejímka** podle [návodu](testovani.md) začíná prázdným katalogem. Postup ověří přenos až k mobilnímu klientovi, smazání odvolaných podkladů, zachování osobního zápisu a kontrolu souborů podepsaného APK. Část s živou mapou je záměrně oddělená od automatických testů bez sítě.
 
-Před skutečným provozem je třeba zajistit odpovědné správce, autentické podklady, ověření práv, trvalou službu se správou přístupů, zásady uchování dat, kontrolu bezpečnosti a testování na fyzických zařízeních. Žádné takové nasazení není součástí tohoto sestavení.
+## Co brání plnému vydání
+
+Dosud chybí doložený lezecký obsah a jeho nezávislí správci. V D13 zbývají samostatné balíčky podle území a vrstev, vlastní typy a číselníky, hromadná obnova a přílohy hlášení. Zkoušky na fyzickém telefonu, přístupnost s TalkBack, GPS v terénu, systémový tisk, správa identit a druhého faktoru, bezpečnost provozu, uchování a výmaz záloh zůstávají otevřené. Změny obsahu neinstalují APK. Novou verzi instaluje uživatel. Produkční služba ani vydání v obchodě nebyly zřízeny.

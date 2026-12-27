@@ -46,6 +46,10 @@ export function openDB(path=defaultPath()) {
       BEGIN DELETE FROM field_previews WHERE username=OLD.username; END;
     CREATE TRIGGER IF NOT EXISTS revoke_field_delegation AFTER UPDATE OF role,areaId ON accounts
       BEGIN DELETE FROM definition_delegates WHERE username=OLD.username; END;
+    CREATE TABLE IF NOT EXISTS field_access (
+      username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+      role TEXT NOT NULL, areaId TEXT NOT NULL, revision INTEGER NOT NULL, policy TEXT
+    );
     CREATE TABLE IF NOT EXISTS role_limits (
       username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
       expiresAt TEXT NOT NULL

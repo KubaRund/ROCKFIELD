@@ -155,6 +155,7 @@ async function send(path,body,target=page,method){
 }
 function render(){
  callbacks=[]
+ if(state.fieldPolicy)return renderLimited()
  const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
  views.definitions=definitionsPage
  views.security=securityPage
@@ -1085,7 +1086,111 @@ function users(){
  ${text('reason','Důvod')}${text('password','Vlastní heslo','password')}${text('otp','Nový jednorázový kód')}
  <button class="primary">Potvrdit změnu</button></form>`):''
  return '<div class="cols">'+panel('Přístup ke správě',list((own()?state.users:[me]).map(u=>row(e(u.username),badge(roles[u.role])+' '+e(item(u.areaId)?.name||u.areaId||'')+(u.expiresAt?'<p>'+(Date.parse(u.expiresAt)>Date.now()?'Do ':'Vypršelo ')+date(u.expiresAt)+'</p>':''))))+
- empty('Nový účet správy lze založit výhradně z místní konzole.'))+manage+'</div>'
+ empty('Nový účet správy lze založit výhradně z místní konzole.'))+manage+'</div>'+fieldAccessPanel()
+}
+const accessLabel={...label,proof:'Interní doklad',verified:'Ověření',visibility:'Viditelnost polohy',
+ position:'Poloha a viditelnost',grade:'Stupeň a stupnice'}
+function fieldAccessPanel(){
+ if(!own()||!state.fieldColumns)return ''
+ const {readable,writable}=state.fieldColumns
+ const staff=state.users.filter(u=>['editor','reviewer','moderator','publisher'].includes(u.role))
+ if(!staff.length)return ''
+ const choose=el=>{
+   const container=$('#field-settings')
+   const user=staff.find(u=>u.username===el.value)
+   if(!user){container.replaceChildren();return}
+   const {username,role,areaId}=user
+   const current=state.fieldPolicies.find(x=>x.username===username)
+   const policy=current?.role===role&&current.areaId===areaId?current.policy:null
+   const revision=current?.revision??0
+   const submit=form=>{
+     const data=new FormData(form)
+     const reset=data.has('reset')
+     const update={username,role,areaId,revision,reset,reason:data.get('reason'),password:data.get('password'),otp:data.get('otp')}
+     if(!reset)for(const k of ['read','write','review'])update[k]=data.getAll(k)
+     if(!confirm((reset?'Obnovit všechna výchozí oprávnění role':'Omezit přístup na zaškrtnutá pole')+' pro '+username+'? Aktivní relace skončí.'))return
+     form.reset()
+     return send('/field-access',update)
+   }
+   const columns=k=>{
+     const canEdit=writable.includes(k)&&['editor','reviewer'].includes(role)
+     const canCheck=writable.includes(k)&&['reviewer','publisher'].includes(role)
+     const control=(name,caption)=>'<label><input type="checkbox" name="'+name+'" value="'+k+'" '+
+       (policy?.[name].includes(k)?'checked':'')+' aria-label="'+caption+' · '+e(accessLabel[k])+'">'+caption+'</label>'
+     return row(e(accessLabel[k]),'<div class="tools">'+control('read','Číst')+
+       (canEdit?control('write','Upravit'):'')+(canCheck?control('review','Schválit'):'')+'</div>')
+   }
+   container.innerHTML=`<form class="stack" ${bind(submit,'submit')}>
+    ${note('Výběr platí pro celou oblast včetně potomků. Ostatní pole, média, úkoly, obnova i vydání budou nedostupné. Pro úpravu nebo schválení zaškrtněte i čtení.')}
+    ${list(readable.filter(k=>role!=='moderator'||k!=='proof').map(columns))}
+    ${current?.policy?'<label><input type="checkbox" name="reset">Zrušit omezení a obnovit výchozí oprávnění role</label>':''}
+    ${text('reason','Důvod omezení polí','text','required maxlength="500"')}
+    ${text('password','Heslo pro změnu polí','password','required autocomplete="current-password"')}
+    ${text('otp','Kód pro změnu polí','text','required autocomplete="one-time-code"')}
+    <button class="primary">Uložit přístup k polím</button></form>`
+ }
+ return panel('Oprávnění podle polí',list(state.fieldPolicies.filter(x=>x.policy).map(x=>
+   row('<strong>'+e(x.username)+' · v'+x.revision+'</strong>',badge(x.areaId))))+
+   '<label>Účet pro přístup k polím<select '+bind(choose,'change')+'>'+opt({'':'Vyberte účet…',
+   ...Object.fromEntries(staff.map(u=>[u.username,u.username+' · '+roles[u.role]+' · '+u.areaId]))})+
+   '</select></label><div id="field-settings"></div>')
+}
+
+// Only the explicitly returned subset enters these views. No full-row preview, history or media.
+function renderLimited(){
+ const drafts=page==='drafts'
+ const heading=page==='security'?'Zabezpečení':drafts?'Návrhy':'Katalog'
+ const content=page==='security'?securityPage():drafts?limitedDrafts():limitedCatalog()
+ shell.innerHTML=`<nav aria-label="Správa">${brand}${btn('Katalog',()=>go('catalog'),drafts?'':'on')}
+   ${me.role!=='moderator'?btn('Návrhy',()=>go('drafts'),drafts?'on':''):''}</nav>
+   <div><header>${badge(roles[me.role]+' · '+me.areaId)}
+   ${btn('Zabezpečení',showSecurity)}
+   ${btn('Obnovit',()=>{if(permit()){dirty=false;return reload()}})}
+   ${btn('Odhlásit',async()=>{if(permit()){try{await api('/logout',{})}finally{login()}}})}</header>
+   <main class="stack"><h1>${heading}</h1>
+   ${note('Omezený přístup. Vidíte jen svěřená pole. Údaje o přístupu a omezeních ověřte samostatně.')}
+   ${content}</main></div>`
+}
+const itemLabel=i=>e(kinds[i.kind])+' · '+e(i.name||i.id)
+function limitedCatalog(){
+ const tree=list(state.items.map(i=>btn(itemLabel(i),()=>go('catalog',i),i.id===record?.id?'on':'')))
+ const i=record
+ if(!i)return panel('Položky',tree)
+ const policy=state.fieldPolicy
+ const write=policy.write.flatMap(k=>state.fieldGroups[k]||[k])
+ const controls=policy.read.flatMap(k=>state.fieldGroups[k]||[k]).map(k=>{
+   if(!write.includes(k))return row(e(accessLabel[k]),i[k]==null?'Bez údaje':e(typeof i[k]==='object'?JSON.stringify(i[k]):i[k]))
+   const type=k==='visibility'?{'':'Neurčeno',exact:'Přesná',approximate:'Přibližná',hidden:'Skrytá'}:
+     numeric.includes(k)?'number':k==='description'?'textarea':'text'
+   return field(i,k,accessLabel[k],type)
+ })
+ const save=()=>{
+   const changes=Object.fromEntries(changed(item(i.id),i).filter(k=>write.includes(k)).map(k=>[k,i[k]]))
+   if(!Object.keys(changes).length)throw Error('Nejdříve změňte povolený údaj.')
+   const reason=prompt('Důvod změny a původ údajů')
+   if(reason?.trim())return send('/drafts',{item:{id:i.id,revision:i.revision},changes,reason},'drafts')
+ }
+ return '<div class="cols">'+panel('Položky',tree)+panel(itemLabel(i),'<div class="stack">'+badge(i.id+' · v'+i.revision)+
+   (controls.join('')||empty('Bez přidělených polí.'))+(write.length?btn('Uložit návrh',save,'primary'):'')+'</div>')+'</div>'
+}
+function limitedDrafts(){
+ if(!state.drafts.length)return panel('Návrhy',empty('Žádné dostupné návrhy.'))
+ return state.drafts.map(d=>{
+   const base='/drafts/'+d.id
+   const review=reviewGroups(d).filter(group=>group.every(k=>d.reviewable.includes(k)))
+   const submit=f=>{
+     const fields=new FormData(f).getAll('group').flatMap(n=>review[Number(n)])
+     if(!fields.length)throw Error('Vyberte změnu ke schválení.')
+     return send(base+'/approve',{fields})
+   }
+   const choices=review.length?'<form class="stack" '+bind(submit,'submit')+'>'+review.map((group,n)=>
+     '<label><input type="checkbox" name="group" value="'+n+'">Schválit · '+e(group.map(k=>accessLabel[k]).join(' + '))+'</label>').join('')+
+     '<button class="primary">Schválit vybraná pole</button></form>':''
+   const controls=d.editable&&['draft','returned'].includes(d.status)?'<div class="tools">'+
+     (d.status==='draft'?btn('Předat ke kontrole',()=>send(base+'/submit',{}),'primary'):'')+
+     btn('Odstranit návrh',()=>{if(confirm('Odstranit nevydaný návrh?'))return send(base,{},'drafts','DELETE')},'danger')+'</div>':''
+   return panel(itemLabel(d.item),badge(statuses[d.status])+differences(d.before,d.item)+choices+controls)
+ }).join('')
 }
 function audit(){
  const rows=state.audit.filter(a=>(!auditAction||a.action===auditAction)&&[a.actor,a.action,a.target,a.reason].some(s=>s?.toLowerCase().includes(auditQuery.toLowerCase())))

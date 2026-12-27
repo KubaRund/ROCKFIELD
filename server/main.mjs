@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs'
 import {check,ApiError,object,openDB} from './db.mjs'
 import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
+import {guardFieldRequest,filterFieldState} from './field-access.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
 import {security} from './auth.mjs'
@@ -67,6 +68,7 @@ function route(db,req,url,b,test,registry,restricted) {
   }
   if(staff&&path.startsWith('/security'))return security(db,who,method,path,b)
   if(staff){
+    guardFieldRequest(db,who,method,path,b)
     if(method==='POST'&&(path==='/definitions/batch/preview'||path==='/definitions/batch')){
       check(who.role==='owner',403)
       if(restricted)check(currentRelease(db,registry,new Date().toISOString()),403,'Nejdříve ověřte vydání v registru.')
@@ -87,6 +89,7 @@ function route(db,req,url,b,test,registry,restricted) {
         const current=currentRelease(db,registry,new Date().toISOString())
         result.items=current?.items.filter(row=>scope.has(row.id))??[]
       }else if(restricted)redactMedia(db,result,registry)
+      filterFieldState(db,who,result)
     }
     const publish=path.match(/^\/drafts\/([a-f0-9-]+)\/publish$/)
     if(restricted&&publish)authorizePublication(db,publish[1],registry)

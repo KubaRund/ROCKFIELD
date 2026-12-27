@@ -373,12 +373,67 @@ function showPayload(i,archived=false){
   photos.map(p=>reviewImage(p)+'<details><summary>JSON snímku · '+e(p.id)+'</summary><code>'+e(JSON.stringify(p))+'</code></details>').join('')
 }
 function drafts(){
- const data=state.drafts.filter(d=>!area||scoped().some(i=>i.id===d.item.id||i.id===d.item.parentId))
+ const available=branch([...state.items,...state.archived],area)
+ const archived=state.archived.filter(i=>available.includes(i))
+ const data=state.drafts.filter(d=>!area||available.some(i=>i.id===d.item.id||i.id===d.item.parentId))
+ async function compare(input){
+   const scope={...input,areaId:area}
+   const output=$('#restore-preview')
+   output.replaceChildren()
+   const {rows,stamp,version}=await api('/restore/preview',scope)
+   const save=f=>{
+     const selected=new FormData(f)
+     const ids=selected.getAll('id')
+     if(!ids.length)throw Error('Vyberte položky bez konfliktů.')
+     return send('/restore',{...scope,stamp,ids,confirmed:true,reason:selected.get('reason')})
+   }
+   const value=x=>x==null?'Bez údaje':e(typeof x==='object'?JSON.stringify(x):x)
+   output.innerHTML='<form class="stack" '+bind(save,'submit')+'><h3>'+
+     (input.batchId?'Vrácení dávky '+e(input.batchId):'Obnova archivu')+' · v'+version+'</h3>'+
+     list(rows.map(r=>'<div class="soft"><strong>'+e(r.name)+' · '+e(r.id)+'</strong> · revize '+e(r.revision)+
+       (r.parentId?' · rodič '+e(r.parentId):'')+
+       (r.conflict?note(e(r.conflict)):r.changes.map(c=>'<p>'+e(label[c.field]||c.field)+' · '+value(c.from)+' → '+value(c.to)+'</p>').join('')+
+       '<label><input type="checkbox" name="id" value="'+e(r.id)+'">Obnovit '+e(r.id)+'</label>')+'</div>'))+
+     (rows.some(r=>!r.conflict)?text('reason','Důvod obnovy','text','required maxlength="500"')+
+       '<button class="primary">Vytvořit opravné návrhy</button>':'')+'</form>'
+ }
+ const reset=()=>$('#restore-preview').replaceChildren()
+ const bulk=editor()&&(archived.length||state.batches?.length)?panel('',
+   '<details><summary>Hromadná obnova</summary><div class="stack">'+
+   note('Vzniknou pouze návrhy bez příloh a práv. Znovu doložte původ a oprávnění. Vydávejte od rodičů k potomkům.')+
+   (own()&&state.batches?.length?'<label>Importní dávka<select id="restore-batch" '+bind(reset,'change')+'>'+
+     opt(Object.fromEntries(state.batches.map(x=>[x,x])))+'</select></label>'+
+     btn('Porovnat dávku',()=>compare({batchId:$('#restore-batch').value}))+empty('Pouze vydané změny ve zvolené oblasti.'):'')+
+   (archived.length?'<form class="stack" '+bind(f=>{
+     const archive=new FormData(f).getAll('archive')
+     if(!archive.length||archive.length>100)throw Error('Vyberte 1 až 100 položek.')
+     return compare({archive})
+   },'submit')+'><h3>Archiv · až 100 položek</h3>'+archived.map(i=>
+     '<label><input type="checkbox" name="archive" value="'+e(i.id)+'" '+bind(reset,'change')+'>'+e(i.name)+' · '+e(i.id)+'</label>').join('')+
+     '<button>Porovnat archiv</button></form>':'')+
+   '<div id="restore-preview"></div></div></details>'):''
  const d=data.find(x=>x.id===selectedDraft)||data[0]
  const nav=list(data.map(x=>row(btn(e(x.item.name),()=>{selectedDraft=x.id;render()},d===x?'on':''),badge(statuses[x.status]))))
- if(!d)return panel('Návrhy',nav)
+ if(!d)return bulk+panel('Návrhy',nav)
  const current=item(d.item.id)
- const options=actions(me,d)
+ const pendingProof=d.restore?.pending
+ const options=actions(me,d).filter(k=>!pendingProof||k!=='submit')
+ const outputs={...rights,export:'Export'}
+ const reproof=f=>{
+   const form=new FormData(f)
+   const utc=k=>new Date(form.get(k)+'Z').toISOString()
+   return send('/drafts/'+d.id+'/reproof',{source:form.get('source'),proof:form.get('proof'),
+     checkedAt:utc('checkedAt'),expiresAt:utc('expiresAt'),verified:form.has('verified'),
+     rights:Object.fromEntries(Object.keys(outputs).map(k=>[k,form.has(k)]))})
+ }
+ const renewal=pendingProof?note('Čeká na nové doložení práv. Zkontrolujte také omezení a platnost rodiče.')+
+   (d.author!==me.username||!editor()?'':d.item.parentId&&!item(d.item.parentId)?
+     note('Nejprve vydejte nadřazený záznam '+e(d.item.parentId)+'.'):
+     '<form class="stack soft" '+bind(reproof,'submit')+'>'+text('source','Nová citace')+text('proof','Nový doklad')+
+     text('checkedAt','Nová kontrola (UTC)','datetime-local')+text('expiresAt','Platnost do (UTC)','datetime-local')+
+     Object.entries(outputs).map(([k,v])=>'<label><input type="checkbox" name="'+k+'" '+(k==='online'?'required':'')+'>'+v+'</label>').join('')+
+     '<label><input type="checkbox" name="verified" required>Ověřil/a jsem původ a práva</label>'+
+     '<button class="primary">Doložit práva</button></form>'):''
  const groups=reviewGroups(d)
  const select=!!d.before&&(options.includes('approve')||options.includes('publish'))
  const selected=new Set()
@@ -411,14 +466,15 @@ function drafts(){
    draft.verified=false
    go('catalog',draft)
  }
- return `<div class="triple">${panel('Verze',nav)}${panel(e(d.item.name),`
+ return bulk+`<div class="triple">${panel('Verze',nav)}${panel(e(d.item.name),`
  <div class="stack"><code>${e(d.id)} · ${e(d.author)} · ${e(statuses[d.status])}</code>
+ ${d.restore?badge(d.restore.batchId?'Vrácení dávky '+d.restore.batchId:'Obnova archivu')+renewal:''}
  <p>${e(d.reason)}</p>${d.comment?note(e(d.comment)):''}
  ${current&&current.revision!==d.item.revision&&d.status!=='published'?note('Mezitím se změnila vydaná verze. Porovnejte změny a připravte nový návrh.'):''}
  ${differences(d.before,d.item,current)}
  ${published?'<p class="soft">'+(d.publishedFields?'Vydáno':'Schváleno')+' · '+e(describe(published))+'</p>':''}
  ${selection}
- <div class="tools save">${controls}${editor()?btn('Nový návrh z verze',restore):''}</div></div>`)}
+ <div class="tools save">${controls}${editor()&&!pendingProof?btn('Nový návrh z verze',restore):''}</div></div>`)}
  ${panel('Kontrola obsahu','<div id="release-preview">'+(select?empty('Nejdříve vyberte změny.'):showPayload(previewItem,d.status==='published'))+'</div>')}</div>`
 }
 function reports(){

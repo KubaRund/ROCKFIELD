@@ -1,12 +1,38 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import * as form from './form.mjs'
+import * as api from './api.mjs'
+
+test('workflow separates author, editor and publisher permissions',()=>{
+ const draft={author:'zdroj',status:'submitted'}
+ assert.deepEqual(api.actions({username:'zdroj',role:'owner'},draft),[])
+ assert.deepEqual(api.actions({username:'kontrola',role:'reviewer'},draft),['approve','return'])
+ assert.deepEqual(api.actions({username:'kontrola',role:'publisher'},{...draft,status:'approved'}),['publish'])
+ assert.deepEqual(api.actions({username:'kontrola',role:'editor'},{...draft,status:'approved'}),[])
+})
+test('workflow API passes JSON in the body and keeps credentials out of the URL',async()=>{
+ const {createServer}=await import('node:http')
+ const srv=createServer(async(req,res)=>{
+   const chunks=[]
+   for await(const chunk of req)chunks.push(chunk)
+   res.end(JSON.stringify([req.url,req.method,req.headers.authorization,JSON.parse(Buffer.concat(chunks))]))
+ })
+ await new Promise(done=>srv.listen(0,'127.0.0.1',done))
+ try {
+   const result=await api.client('unit','http://127.0.0.1:'+srv.address().port)('/drafts',{reason:'Úprava'})
+   assert.deepEqual(result,['/api/v1/admin/drafts','POST','Bearer unit',{reason:'Úprava'}])
+ }finally{srv.close()}
+})
 
 const area={id:'a',kind:'area',name:'Mlhory',parentId:null}
 const sector={id:'s',kind:'sector',name:'Sedlo',parentId:'a'}
 const rock={id:'r',kind:'rock',name:'Žebra',parentId:'s',aliases:['Stěna']}
 const route={id:'x',kind:'route',name:'Slunce',grade:'4+',parentId:'r',source:'DEMO',demo:true,revision:3,rights:{online:true}}
+Object.assign(route,{verified:true,proof:'test-proof',checkedAt:'2026-01-01T00:00:00.000Z',demo:false})
 const items=[area,sector,rock,route]
+test('published input must reference verified provenance and cannot contain synthetic data',()=>{
+ for(const bad of [{verified:false},{proof:''},{checkedAt:''},{demo:true}])assert.throws(()=>form.validate({...route,...bad}))
+})
 const csv='id;name;length\r\nx;"Mezi; listy";15,5\r\ny;Jiná;21'
 test('UTF-8 CSV respects quoted separators, decimal comma and explicit unique selection',()=>{
  const rows=form.readCSV(csv,';')
@@ -36,6 +62,10 @@ test('invalid length, reversed restriction and half a coordinate stop submission
  assert.throws(()=>form.validate({...route,restrictions:[{text:'A',source:'B',from:'2030-01-02',until:'2030-01-01'}]}))
  assert.throws(()=>form.validate({...route,kind:'rock',lat:49}))
  assert.doesNotThrow(()=>form.validate(route))
+})
+test('topo points use the displayed image area after zoom, not a square frame',()=>{
+ assert.deepEqual(form.locatePoint({left:-80,top:21,width:800,height:400},{clientX:120,clientY:221}),[.25,.5])
+ assert.throws(()=>form.locatePoint({left:0,top:0,width:0,height:0},{clientX:1,clientY:1}))
 })
 test('topo edits invalidate verification and retain independent undo state',()=>{
  const original={routeId:'x',points:[[0,1],[1,.5]],verified:true}

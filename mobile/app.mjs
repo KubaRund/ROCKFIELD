@@ -3,7 +3,7 @@ import {routes,gradeKey,notice} from './guide.mjs'
 import {lookupButton,checkIndex} from './names.mjs'
 import {mapView,openLayer} from './map.mjs'
 import {studio} from './studio.mjs'
-import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect,regionalView} from './offline.mjs'
+import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect,regionalView,merge,verifyOffline} from './offline.mjs'
 import {availablePhotos,openTopo} from './topo.mjs'
 import {visibleGuide,isCurrent} from './visibility.mjs'
 import {printPage,getBase,request} from './transport.mjs'
@@ -408,6 +408,90 @@ function photoPanel(rock, route) {
   return box('rf-gallery',launch,fine(current.author+' · '+current.license),fine(current.source))
 }
 
+// Build a separate text document. Never copy DOM from the guide or the diary.
+function printSheet(chain,version,now){
+  const [area,sector,rock,r]=chain
+  const instant=value=>new Date(value).toLocaleString('cs-CZ',{timeZoneName:'short'})
+  const fact=(label,value)=>el('div',{},el('dt',{},label),el('dd',{},value??'Bez údaje'))
+  const kinds={area:'Oblast',sector:'Sektor',rock:'Skála',route:'Cesta'}
+  return el('article',{id:'rf-print',lang:'cs'},
+    el('p',{},'ROCKFIELD · Vydání ',version,' · Stav k ',instant(now)),
+    el('h1',{},r.name),
+    el('p',{},area.name,' / ',sector.name,' / ',rock.name),
+    title('Přístup a omezení'),
+    el('p',{className:'print-warning'},'Chybějící údaje neznamenají povolení vstupu. Před cestou znovu ověřte aktuální omezení.'),
+    chain.map(i=>restrictionRow(i,true)),
+    title('Údaje o cestě'),
+    el('dl',{},
+      fact('Obtížnost',r.grade&&[r.grade,' · ',r.scale||'Stupnice neověřena']),
+      fact('Délka cesty',r.length!=null?r.length+' m':null),fact('Jištění',r.protection),
+      fact('Výchozí místo',sector.approach),fact('Přístup',rock.access??sector.access),
+      fact('Popis',r.description),fact('Sestup',r.descent??rock.descent)),
+    title('Zdroje a platnost'),
+    chain.map(i=>el('section',{},el('h3',{},kinds[i.kind],' · ',i.name,' · revize ',i.revision),
+      el('p',{},i.source),el('p',{},'Kontrola ',instant(i.checkedAt),' · platnost do ',instant(i.expiresAt)))))
+}
+function canPrint(chain){
+  return chain.length===4&&chain.every(i=>i?.rights?.online===true&&i.rights.print===true&&
+    Date.now()<Date.parse(i.expiresAt))&&isCurrent(chain,guide.online)
+}
+let cancelPrint=()=>{}
+async function printRoute(chain,button){
+  cancelPrint()
+  const version=guide.version,base=getBase()
+  const active=()=>button.isConnected&&!document.querySelector('dialog[open]')&&navigator.onLine&&
+    getBase()===base&&detailId===chain[3].id&&guide.version===version&&!guide.withdrawn&&canPrint(chain)
+  try{
+    if(!active())throw Error()
+    // A dedicated read cannot join a refresh already started before the click.
+    const data=await request('/sync?since=0&lite=1&compact=1')
+    if(data.withdrawn||data.version!==version||data.deleted.length)throw Error()
+    const snapshot=merge({version:0,items:[]},data)
+    await verifyOffline(snapshot,data.offline)
+    const {reviewAt,generatedAt}=data.offline.manifest
+    const now=Date.now()
+    if(!(Math.abs(now-Date.parse(generatedAt))<=60000))throw Error()
+    const fresh=visibleGuide({...snapshot,reviewAt},now)
+    const rows=chain.map(old=>fresh.items.find(i=>i.id===old.id))
+    // Include all text, parent links, provenance, revisions and rights. Only media
+    // may differ because the detail can have downloaded a photo independently.
+    const record=({photos,...text})=>JSON.stringify(text)
+    if(!active()||!canPrint(rows)||rows.some((i,n)=>record(i)!==record(chain[n])))throw Error()
+    const sheet=printSheet(rows,version,now)
+    // The Android print adapter reads asynchronously and may omit afterprint.
+    const deadline=Math.min(now+30000,reviewAt==null?Infinity:Date.parse(reviewAt),
+      ...rows.map(i=>Date.parse(i.expiresAt)),...rows.flatMap(i=>(i.restrictions||[]).flatMap(rule=>
+        [Date.parse(rule.until),Date.parse(rule.reviewAt)])))
+    const valid=()=>Date.now()<deadline&&active()&&canPrint(rows)
+    if(!valid())throw Error()
+    const events=new AbortController()
+    const clear=()=>{
+      sheet.remove()
+      clearTimeout(timer)
+      events.abort()
+      cancelPrint=()=>{}
+    }
+    const timer=setTimeout(clear,deadline-Date.now())
+    cancelPrint=clear
+    const {signal}=events
+    window.addEventListener('beforeprint',()=>{if(!valid())clear()},{signal})
+    window.addEventListener('afterprint',clear,{signal})
+    window.addEventListener('pagehide',clear,{signal})
+    document.body.append(sheet)
+    printPage()
+  }catch{
+    if(button.isConnected){
+      cancelPrint()
+      toast('Tisk nelze ověřit. Zkontrolujte připojení a obnovte katalog.')
+    }
+  }finally{
+    // btn() re-enables its control once the async action has returned.
+    setTimeout(()=>{
+      if(button.isConnected&&document.activeElement===document.body)button.focus({preventScroll:true})
+    },0)
+  }
+}
+
 function detail(r){
   if(r?.kind!=='route')return card('Položka již není dostupná.',btn('Zpět',window.goBack))
   const rock=find(r.parentId),sector=find(rock.parentId),area=find(sector.parentId)
@@ -416,7 +500,7 @@ function detail(r){
   const info=(key,value,record)=>el('details',{},el('summary',{},key),el('p',{},value??'Bez údaje'),
     record&&fine('Zdroj · ',record.source,' · změna ',day(record.changedAt),' · kontrola ',day(record.checkedAt)))
   const rules=chain.map((item,index)=>restrictionRow(item,isCurrent(chain.slice(0,index+1),guide.online)))
-  const printable=chain.every(i=>i.rights?.print===true)
+  const printable=canPrint(chain)
   const caution=el('details',{className:'caution',open:chain.some(it=>it.restrictions?.length)},
     el('summary',{},warning()),rules)
   const rockSelect=btn(rock.name+' ▾',()=>{
@@ -424,10 +508,9 @@ function detail(r){
       btn(it.name,()=>{filters={scope:it.id};go(1)})))
   })
   const access=current ? rock.access??sector.access : null
-  return box('rf-detail'+(printable?' printable':''),
+  return box('rf-detail',
     box('row noPrint rf-crumb',btn('← Zpět',window.goBack),
       btn(sector.name,()=>{filters={scope:sector.id};go(1)}),rockSelect,personal.bookmark(r)),
-    box('rf-on-paper',area.name+' / '+sector.name+' / '+rock.name),
     box('row rf-title',el('h1',{},r.name),grade(r)),
     caution,
       mergeNavigation(chain),
@@ -442,10 +525,14 @@ function detail(r){
     box('card rf-source',el('strong',{},'Zdroj · '+r.source),row('Změna zdroje',day(r.changedAt)),row('Kontrola',day(r.checkedAt)),row('Stažení',day(guide.downloadedAt))),
     box('noPrint',el('details',{},el('summary',{},'Změny v katalogu'),guide.changes?.length?guide.changes.map(c=>el('p',{},c)):'Bez srovnání'),
       box('chips',btn('Navrhnout opravu',()=>personal.report(r,'correction')),btn('Hlášení z terénu',()=>personal.report(r,'report')),
-        btn('Přidat do plánu',()=>personal.addTrip([r.id])),printable&&btn('Tisk',printPage)),personal.history(r.id)),
+        btn('Přidat do plánu',()=>personal.addTrip([r.id])),printable&&btn('Tisk',e=>printRoute(chain,e.currentTarget))),
+      fine(printable?'Tisk ověří oprávnění online. List obsahuje jen veřejný text bez médií a deníku.':
+        'Tisk vyžaduje připojení, platné údaje a oprávnění pro celou cestu včetně oblasti, sektoru a skály.'),
+      personal.history(r.id)),
     btn('+ Zapsat do deníku',()=>personal.edit(r.id),'float'))
 }
 function render(){
+  cancelPrint()
   const sameDetail=detailId&&main.dataset.route===detailId
   const opened=sameDetail?[...main.querySelectorAll('details')].map(d=>d.open):[]
   const focused=sameDetail?[...main.querySelectorAll('summary')].indexOf(document.activeElement):-1

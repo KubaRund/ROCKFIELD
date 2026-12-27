@@ -73,7 +73,7 @@ export function area(it,map) {
 }
 export function validate(it,map,test) {
   check(only(it,[...keys,'attributes'])&&validId(it.id)&&kinds.includes(it.kind)&&text(it.name,180)&&text(it.source))
-  validateDefinedFields(it,map.definitions)
+  validateDefinedFields(it,map.definitions,area(it,map))
   check(Number.isSafeInteger(it.revision)&&it.revision>=0)
   const before=map.get(it.id)?.data
   check((before?.revision??0)===it.revision,409)

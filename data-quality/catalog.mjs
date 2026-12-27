@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { instant, assessRestrictions } from './time.mjs'
 
 const channels = ['online', 'offline', 'print', 'share']
@@ -29,11 +30,13 @@ const validList = a => Array.isArray(a) && a.every(text) && new Set(a).size === 
 const short = v => text(v) && v.trim()===v && v.length<=80 && !/[\n\r\t]/.test(v)
 export function checkDefinition(d) {
   const options = ['choice','multi','scale'].includes(d?.type)
-  const keys = ['id','label','kind','type','filter','revision']
+  const keys = ['id','label','kind','type','filter','revision','areaId']
   if (options) keys.push('choices')
   if (d?.type==='scale') keys.push('source')
   if (d?.type==='number') keys.push('unit')
   shape(d,keys)
+  if(Object.hasOwn(d,'areaId'))requireValid(d.type!=='scale' && short(d.areaId) &&
+    /^[a-zA-Z0-9_-]+$/.test(d.areaId),'local field scope')
   requireValid(short(d.id) && /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(d.id) &&
     short(d.label) && kinds.includes(d.kind) && typeof d.filter==='boolean' &&
     Number.isSafeInteger(d.revision) && d.revision>0, 'field definition')
@@ -146,6 +149,17 @@ export function checkCatalog(items, at) {
   for (const item of rows.values()) {
     const parentKind = kinds[kinds.indexOf(item.kind) - 1]
     requireValid(parentKind ? rows.get(item.parentId)?.kind === parentKind : item.parentId === null, 'parent')
+  }
+  // Only walk after validating the complete hierarchy so a malformed parent cannot cycle.
+  const definitions = new Map()
+  for (const item of rows.values()) {
+    for (const {definition:d} of item.attributes||[]) {
+      let root=item
+      while (root.parentId!=null) root=rows.get(root.parentId)
+      requireValid(!d.areaId || d.areaId===root.id, 'local field area mismatch')
+      requireValid(!definitions.has(d.id) || isDeepStrictEqual(d,definitions.get(d.id)), 'conflicting definitions')
+      definitions.set(d.id,d)
+    }
   }
   return rows
 }

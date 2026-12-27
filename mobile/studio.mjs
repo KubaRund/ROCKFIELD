@@ -20,6 +20,38 @@ async function resize(file){
   return canvas.toDataURL('image/jpeg',.78)
 }
 
+// Only opaque colour samples cross the wire. The local file stays in the picker.
+async function casePixels(file){
+  if(!['image/jpeg','image/png'].includes(file.type)||file.size>8*1024*1024)
+    throw Error('Vyberte JPEG nebo PNG do 8 MiB.')
+  const header=new Uint8Array(await file.slice(0,8).arrayBuffer())
+  if(file.type==='image/png'?header.join(',')!=='137,80,78,71,13,10,26,10':
+    header[0]!==255||header[1]!==216||header[2]!==255)throw Error('Nepodporovaný obrázek.')
+  const bitmap=await createImageBitmap(file).catch(()=>{throw Error('Snímek nelze otevřít.')})
+  try{
+    if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>24000000)throw Error('Snímek je příliš velký.')
+    const scale=Math.min(1,640/Math.max(bitmap.width,bitmap.height))
+    const width=Math.max(1,Math.round(bitmap.width*scale)),height=Math.max(1,Math.round(bitmap.height*scale))
+    const canvas=el('canvas',{width,height})
+    canvas.style.maxWidth='100%'
+    const ctx=canvas.getContext('2d',{alpha:false})
+    ctx.drawImage(bitmap,0,0,width,height)
+    const rgba=ctx.getImageData(0,0,width,height).data
+    const bytes=new Uint8Array(width*height*3)
+    for(let i=0,j=0;i<rgba.length;i+=4){
+      bytes[j++]=rgba[i]
+      bytes[j++]=rgba[i+1]
+      bytes[j++]=rgba[i+2]
+    }
+    let raw=''
+    for(let n=0;n<bytes.length;n+=8192)raw+=String.fromCharCode(...bytes.subarray(n,n+8192))
+    const rgb=btoa(raw)
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(width+'x'+height+':'+rgb))
+    const sha256=[...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,'0')).join('')
+    return {canvas,pixels:{width,height,rgb,sha256}}
+  }finally{bitmap.close()}
+}
+
 export function studio({all,find,go,openRoute,render}){
   let user,diaryMode=0,year=currentYear(),tag='',session,feedback=''
   const stop=()=>{session=null;feedback=''}
@@ -144,6 +176,7 @@ export function studio({all,find,go,openRoute,render}){
       session?[fine('Automatický přenos vybraných zápisů · '+session.baseline.length),
         btn('Zastavit synchronizaci',()=>{stop();profile();render()})]:
         [fine('Synchronizace jen po výběru a potvrzení.'),btn('Synchronizace deníku',syncDialog,'primary')],
+      btn('Moje hlášení',myReports),
       btn('Odhlásit',async()=>{
         stop()
         const remote=api('/logout',{})
@@ -283,19 +316,115 @@ export function studio({all,find,go,openRoute,render}){
       })]:[pickYear,card(row('Dny',totals.days),row('Pokusy',totals.attempts),row('Přelezy',totals.sends),row('Zápisy bez data',totals.undated))],
       btn('Záloha a obnova',backup),btn('+ Nový zápis',()=>edit(),'float'))
   }
-  function report(r,type){
+  async function myReports(){
     if(!user)return profile()
+    const {reports}=await api('/reports',undefined,'GET')
+    const states={new:'Přijato k ověření',assigned:'Převzato',waiting:'Čeká na doplnění',
+      forwarded:'Předáno správci',resolved:'Vyřešeno',rejected:'Zamítnuto'}
+    const date=v=>v?new Date(v).toLocaleString('cs-CZ'):'Bez údaje'
+    popup('Moje hlášení',fine('Stav případu nepotvrzuje bezpečnost ani změnu katalogu.'),
+      btn('Aktualizovat stav',myReports),!reports.length&&fine('Zatím tu nemáte žádné hlášení.'),
+      reports.map(r=>{
+        const path='/reports/'+encodeURIComponent(r.id)
+        const message=inp('Doplnění k případu')
+        return card(title((r.type==='report'?'Pozorování':'Oprava')+' · '+(find(r.itemId)?.name||r.itemId)),
+          fine('Vloženo · '+date(r.createdAt)+' / Pozorováno · '+date(r.observedAt)),
+          r.field&&fine(r.field+' → '+r.value),r.reason,fine(r.source),
+          el('strong',{},r.publishedRevision?'Oprava vydána · revize '+r.publishedRevision:states[r.status]),
+          r.reply&&[fine('Zpráva od moderace'),el('p',{},r.reply)],
+          (r.supplements||[]).map(x=>[fine('Doplněno · '+date(x.at)),el('p',{},x.message)]),
+          r.status==='waiting'&&[message,btn('Odeslat doplnění',async()=>{
+            if(!message.value.trim())throw Error('Doplňte odpověď')
+            await api(path+'/supplement',{revision:r.revision,message:message.value.trim()})
+            if(message.isConnected&&modal.open)await myReports()
+          })],r.hasPhoto?[fine('Soukromá příloha nejdéle do '+date(r.photoUntil)),
+            btn('Odvolat souhlas a smazat snímek',()=>accept('Smazat soukromou přílohu? Text případu zůstane.',async()=>{
+              await api(path+'/photo',{},'DELETE');await myReports()
+            }))]:fine('Bez přílohy'))
+      }))
+  }
+  async function report(r,type,previous){
+    if(!user)return profile()
+    const author=user
+    const config=await api('/reports/options',undefined,'GET').catch(e=>{
+      if(e.status===404)return {photos:false}
+      throw e
+    })
+    if(author!==user||!r||find(r.id)?.revision!==r.revision)throw Error('Otevřete aktuální záznam znovu.')
     const correction=type==='correction'
     const field=inp('Pole'),value=inp('Navržená změna'),reason=inp('Důvod'),source=inp('Zdroj'),observed=inp('','','datetime-local')
-    catalogPopup(correction?'Návrh opravy':'Hlášení z terénu',r.name,correction&&[field,value],reason,source,label('Čas pozorování',observed),btn('Náhled',()=>{
-      if(!reason.value||!source.value||(correction&&(!field.value||!value.value)))throw Error('Doplňte povinné údaje')
-      if(!correction&&!observed.value)throw Error('Doplňte čas pozorování')
-      if(observed.value&&Date.parse(observed.value)>Date.now())throw Error('Čas pozorování je v budoucnosti')
-      const body={itemId:r.id,type,field:field.value,value:value.value,reason:reason.value,source:source.value,
-        observedAt:observed.value?new Date(observed.value).toISOString():''}
-      catalogPopup('Předat k moderaci',r.name,card(body.field,body.value,body.reason,fine(body.source,' · ',body.observedAt||'Bez data')),
-        btn('Odeslat',async()=>{await api('/reports',body);close();toast('Předáno k ověření')},'primary'))
-    }))
+    const categories=[['other','Jiná situace'],['safety','Jištění nebo jiné riziko'],['access','Přístup a omezení'],['conditions','Podmínky']]
+    const category=select(categories)
+    const fields={grade:'Stupeň',scale:'Stupnice',length:'Délka',name:'Název',description:'Popis',
+      protection:'Jištění',approach:'Nástup',descent:'Sestup',access:'Přístup',orientation:'Orientace'}
+    const choices=el('datalist',{id:'correction-fields'},Object.entries(fields).map(([v,name])=>el('option',{value:v,label:name})))
+    field.setAttribute('list',choices.id)
+    const checkbox=()=>el('input',{type:'checkbox'})
+    const unknown=checkbox(),file=inp('','','file')
+    unknown.onchange=()=>{observed.disabled=unknown.checked;if(unknown.checked)observed.value=''}
+    if(previous){
+      field.value=previous.field
+      value.value=previous.value
+      reason.value=previous.reason
+      source.value=previous.source
+      category.value=previous.category
+      unknown.checked=previous.unknownTime
+      observed.disabled=unknown.checked
+      if(previous.observedAt){
+        const date=new Date(previous.observedAt)
+        observed.value=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16)
+      }
+    }
+    file.accept='image/jpeg,image/png'
+    catalogPopup(correction?'Návrh opravy':'Hlášení z terénu',r.name,
+      correction?[label('Sporné pole',field),choices,value]:label('Druh problému',category),
+      reason,source,label('Čas pozorování',observed),label('Čas není znám',unknown),
+      fine('Bez osobních údajů. Jako zdroj lze uvést vlastní pozorování.'),
+      config.photos?[label('Soukromá fotografie · pouze k tomuto případu',file),
+        fine('Vyberte vlastní JPEG nebo PNG do 8 MiB. Náhled se vytvoří v telefonu a původní soubor zůstane u vás.')]:
+        fine('Přílohy nejsou povoleny. Hlášení můžete odeslat bez snímku.'),
+      btn('Náhled',async()=>{
+        if(!reason.value.trim()||!source.value.trim()||(correction&&(!field.value.trim()||!value.value.trim())))
+          throw Error('Doplňte povinné údaje')
+        if(!correction&&!observed.value&&!unknown.checked)throw Error('Doplňte čas pozorování')
+        if(observed.value&&Date.parse(observed.value)>Date.now())throw Error('Čas pozorování je v budoucnosti')
+        const body={itemId:r.id,basis:r.revision,type,field:field.value.trim(),value:value.value.trim(),
+          category:category.value,reason:reason.value.trim(),source:source.value.trim(),unknownTime:unknown.checked,
+          observedAt:observed.value?new Date(observed.value).toISOString():''}
+        const selected=config.photos&&file.files[0]
+        const picture=selected&&await casePixels(selected)
+        if(!modal.open||!reason.isConnected||author!==user)return
+        const original=checkbox(),privacy=checkbox(),consent=checkbox(),proof=inp('Kód dokladu')
+        const send=btn('Odeslat',async()=>{
+          const active=()=>modal.open&&send.isConnected&&author===user&&find(r.id)?.revision===r.revision
+          if(!active())throw Error('Otevřete záznam znovu.')
+          let photo
+          if(picture){
+            if(!original.checked||!privacy.checked||!consent.checked||!proof.value.trim())
+              throw Error('Potvrďte účel, práva a soukromí a doplňte doklad.')
+            photo={...picture.pixels,proof:proof.value.trim(),consent:true,original:true,privacyChecked:true,purpose:'case-only'}
+            await api('/reports/photo-check',{itemId:r.id,sha256:photo.sha256,proof:photo.proof})
+            if(!active()||!original.checked||!privacy.checked||!consent.checked||proof.value.trim()!==photo.proof)return
+          }
+          await api('/reports',{...body,photo})
+          if(send.isConnected&&modal.open){close();modal.replaceChildren();toast('Předáno k ověření')}
+        },'primary')
+        const displayed=Object.hasOwn(fields,body.field)?r[body.field]:null
+        const digest=el('code',{},picture?.pixels?.sha256)
+        digest.dataset.photoDigest=''
+        digest.style.overflowWrap='anywhere'
+        catalogPopup('Předat k moderaci',r.name,card(correction?
+          [fields[body.field]||body.field,fine('Nyní · '+(displayed??'Bez údaje')),fine('Návrh · '+body.value)]:
+          category.selectedOptions[0].textContent,body.reason,fine(body.source,' · ',body.observedAt||'Bez údaje')),
+          picture&&[picture.canvas,fine('Příloha bez metadat. Přístup má jen pověřená osoba po dobu vyřízení, nejvýše sedm dní.'),
+            el('details',{},el('summary',{},'Podklady pro nezávislé ověření'),
+              fine('Identifikátor pro ověření · '+config.subject+' / Položka · '+r.id),digest),
+            proof,label('Jsem autorem skutečného snímku a mám práva k jeho předání a úpravě.',original),
+            label('Nejsou rozpoznatelné osoby, soukromé údaje ani citlivá místa.',privacy),
+            label('Pouze pro posouzení tohoto případu povoluji přenos, uložení a zobrazení. Bez zveřejnění.',consent),
+            fine('Nejdříve se ověří oprávnění podle otisku. Poté se přenese zmenšená kopie.')],
+          send,btn('Upravit',()=>report(r,type,body)))
+      }))
   }
   function addTrip(ids){save('trip',[...new Set([...tripIds(),...ids])]);go(4)}
   function shareable(r){

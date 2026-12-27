@@ -47,18 +47,31 @@ export function merge(previous,delta){
 }
 
 // Offline rights are inherited restrictively. A child cannot leak a withdrawn ancestor.
-export function permitted(snapshot){
+export function permitted(snapshot,staging=false){
   const keep=new Set()
   for(const kind of ['area','sector','rock','route']){
     for(const x of snapshot.items){
-      if(x.kind===kind&&valid(x)&&x.rights.offline&&unexpired(x)&&
+      if(x.kind===kind&&valid(x)&&x.rights.offline&&
         (kind==='area'||keep.has(x.parentId)))keep.add(x.id)
     }
   }
-  const items=snapshot.items.filter(x=>keep.has(x.id)).map(x=>({...x,
-    photos:(x.photos||[]).filter(permittedPhoto).map(p=>({...p,
-      lines:(p.lines||[]).filter(l=>keep.has(l.routeId)&&l.verified)}))}))
   const packs=Object.fromEntries(Object.entries(snapshot.packs||{}).filter(([id])=>keep.has(id)))
+  const items=snapshot.items.filter(x=>keep.has(x.id)).map(x=>{
+    const row={...x}
+    if(!unexpired(x)){
+      for(const field of ['lat','lon','access','approach','descent','protection','description'])delete row[field]
+      delete packs[x.id]
+      row.photos=[]
+      row.restrictions=(x.restrictions||[]).map(r=>({...r,verified:false}))
+      return row
+    }
+    row.photos=(x.photos||[]).filter(permittedPhoto).map(p=>{
+      const copy={...p,lines:(p.lines||[]).filter(l=>keep.has(l.routeId)&&l.verified)}
+      if(!staging&&!Object.hasOwn(packs,x.id))delete copy.src
+      return copy
+    })
+    return row
+  })
   return {...snapshot,online:false,items,packs,changes:[]}
 }
 export function disconnect(){
@@ -158,7 +171,7 @@ async function transfer(ids,automatic,progress=()=>{}){
       const opts=settings()
       if(paused||(automatic&&!opts.auto))return false
       const row=permitted(guide).items.find(x=>x.kind==='rock'&&x.id===id)
-      if(!row||Object.hasOwn(guide.packs,id))continue
+      if(!row||!unexpired(row)||Object.hasOwn(guide.packs,id))continue
       const size=packageSize(row)
       if(!allowed(opts,isWifi(),stored(guide)+size)){
         lastError=opts.wifi&&!isWifi()?'Čekám na ověřenou Wi-Fi.':'Překročen limit balíčků.'
@@ -168,7 +181,7 @@ async function transfer(ids,automatic,progress=()=>{}){
       const live=guide.items.find(x=>x.id===id)
       if(row.photos.some(p=>!p.src))await openPhotos(id)
       if(paused||(automatic&&!settings().auto)||!guide.items.includes(live))return false
-      const updated=permitted(guide).items.find(x=>x.id===id)
+      const updated=permitted(guide,true).items.find(x=>x.id===id)
       if(!updated||updated.photos.some(p=>!p.src))throw Error('Neúplný balíček.')
       if(!allowed(settings(),isWifi(),stored(guide)+bytes(updated)))return false
       const packs={...guide.packs,[id]:{size:bytes(updated),at:new Date().toISOString()}}

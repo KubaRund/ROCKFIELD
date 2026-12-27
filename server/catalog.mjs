@@ -11,7 +11,8 @@ const only=(value,allowed)=>object(value)&&Object.keys(value).every(key=>allowed
 export const validId=id=>typeof id==='string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id)
 const instant=value=>text(value,40)&&Number.isFinite(Date.parse(value))
 const optionalDate=value=>value==null||instant(value)
-const rights=r=>only(r,['online','offline','print','share']) &&
+const rights=r=>only(r,['online','offline','print','share','export']) &&
+  (!Object.hasOwn(r,'export')||typeof r.export==='boolean') &&
   ['online','offline','print','share'].every(k=>typeof r[k]==='boolean') && r.online
 const list=(items,test,max=100)=>items==null||(Array.isArray(items)&&items.length<=max&&items.every(test))
 
@@ -92,9 +93,24 @@ export function validate(it,map,test) {
   check(list(it.photos,p=>it.kind==='rock'&&photo(p,it,map,test),12))
 }
 
+function expiry(item,map) {
+  let end=Infinity
+  for(let i=0;item&&i<4;i++,item=map.get(item.parentId)?.data){
+    if(item.expiresAt)end=Math.min(end,Date.parse(item.expiresAt))
+  }
+  return end
+}
+
 export function visible(item,map,light=false) {
   const x=structuredClone(item)
   delete x.proof
+  const end=expiry(item,map)
+  if(Number.isFinite(end))x.expiresAt=new Date(end).toISOString()
+  if(end<=Date.now()){
+    // Keep source, restrictions and their scope. Expiry never clears a warning.
+    for(const key of ['photos','lat','lon','access','approach','descent','protection','description'])delete x[key]
+    x.restrictions=(x.restrictions||[]).map(r=>({...r,verified:false}))
+  }
   if(x.visibility==='approximate'&&Number.isFinite(x.lat)){
     x.lat=Number(x.lat.toFixed(2))
     x.lon=Number(x.lon.toFixed(2))
@@ -110,7 +126,7 @@ export function visible(item,map,light=false) {
     }
     p.lines=(p.lines||[]).filter(l=>{
       const route=map.get(l.routeId)
-      return l.verified&&route&&!route.archived&&route.data.parentId===x.id
+      return l.verified&&route&&!route.archived&&route.data.parentId===x.id&&expiry(route.data,map)>Date.now()
     })
     return p
   })
@@ -150,7 +166,14 @@ export function guide(db,path,query) {
   const cursor=query.get('since')??'0'
   const since=Number(cursor)
   check(/^\d+$/.test(cursor)&&Number.isSafeInteger(since)&&since<=v,409)
-  const ids=since?db.all('SELECT DISTINCT id FROM changes WHERE version>?',since).map(x=>x.id):map.keys()
+  const ids=new Set(since?db.all('SELECT DISTINCT id FROM changes WHERE version>?',since).map(x=>x.id):map.keys())
+  // Time passes even when nobody publishes. Revoke on the next poll, including
+  // affected descendants and associated overlays on a parent rock.
+  if(since)for(const {data,archived} of map.values()){
+    if(archived||expiry(data,map)>Date.now())continue
+    ids.add(data.id)
+    if(data.kind==='route')ids.add(data.parentId)
+  }
   const items=[],deleted=[]
   for(const id of ids) {
     const row=map.get(id)

@@ -6,6 +6,7 @@ import {administration} from './admin.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
 import {mapService} from './maps.mjs'
+import {readRegions,manageRegions} from './regions.mjs'
 import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution,managePackages} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
@@ -47,6 +48,10 @@ function route(db,req,url,b,test,registry,restricted) {
   const {method}=req
   const staff=url.pathname.startsWith('/api/v1/admin/')
   const path=url.pathname.slice(staff?13:7)
+  if(method==='GET'&&!staff&&(path==='/packages'||path.startsWith('/packages/'))){
+    check(restricted,404)
+    return readRegions(db,path,registry)
+  }
   if(method==='GET'&&!staff&&(path==='/sync'||path.startsWith('/items/')))
     return restricted?distribution(db,path,url.searchParams,registry):guide(db,path,url.searchParams)
   if(method==='POST'&&(path==='/login'||(!staff&&path==='/register')))return login(db,b,staff,path==='/register')
@@ -58,6 +63,7 @@ function route(db,req,url,b,test,registry,restricted) {
   if(staff){
     if(restricted){
       if(path==='/packages')return managePackages(db,who,method,b,registry)
+      if(path==='/packages/regions'&&method==='POST')return manageRegions(db,who,b,registry)
       if(['/import','/export'].includes(path))authorizeTransfer(db,who,path,b,registry)
       if(path==='/drafts')authorizeMedia(db,who,b.item,registry)
     }

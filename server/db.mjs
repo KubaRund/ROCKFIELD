@@ -49,6 +49,11 @@ export function openDB(path=defaultPath()) {
     );
     INSERT OR IGNORE INTO distribution VALUES(1,0,0);
     CREATE TABLE IF NOT EXISTS package_holds (start INTEGER PRIMARY KEY,end INTEGER);
+    CREATE TABLE IF NOT EXISTS regional_packages (
+      id TEXT PRIMARY KEY, version INTEGER NOT NULL, selection TEXT NOT NULL,
+      prepared TEXT NOT NULL, hash TEXT NOT NULL, approvalHash TEXT NOT NULL,
+      reviewAt TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('prepared','issued','revoked'))
+    );
     CREATE TABLE IF NOT EXISTS imports (batch TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
     CREATE TABLE IF NOT EXISTS events (
       id INTEGER PRIMARY KEY,at TEXT,actor TEXT,action TEXT,target TEXT,reason TEXT

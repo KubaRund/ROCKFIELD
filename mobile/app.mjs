@@ -161,7 +161,7 @@ function photoPanel(rock, route) {
   const details = photos(rock)
   const current = details.find(p=>p.lines?.some(line=>line.verified === true && line.routeId===route?.id)) || details[0]
   if (!current) {
-    const canFetch = !globalThis.Rockfield && guide.online && rock?.photos?.some(p=>
+    const canFetch = guide.online && rock?.photos?.some(p=>
       p.verified===true && p.demo!==true && p.synthetic!==true && p.alt && p.author && p.license && p.rights?.online===true && !p.src)
     if (!canFetch) return box('rf-missing', fine('Topo a fotografie'), el('strong',{},'Bez podkladů'))
     return btn('Načíst fotografie', async()=>{
@@ -178,7 +178,7 @@ function photoPanel(rock, route) {
       onSelect(id){ if(guide.version===version && find(id))openRoute(id) }})
   },'rf-thumb','Otevřít topo · '+rock.name)
   image.onerror=()=>launch.replaceWith(fine('Snímek nelze otevřít.'))
-  return box('rf-gallery',launch,fine(current.author+' · '+current.license))
+  return box('rf-gallery',launch,fine(current.author+' · '+current.license),fine(current.source))
 }
 
 function detail(r){

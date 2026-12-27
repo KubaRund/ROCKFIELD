@@ -39,7 +39,7 @@ export const modal=document.querySelector('dialog')
 export const close=()=>modal.close()
 export function popup(heading,...kids){
   delete modal.dataset.catalog
-  modal.replaceChildren(row(el('h2',{id:'modal-heading'},heading),btn('×',close,'round','Zavřít')),...kids.flat().filter(Boolean))
+  modal.replaceChildren(row(el('h2',{id:'modal-heading'},heading),btn('×',close,'round','Zavřít')),...kids.flat(Infinity).filter(Boolean))
   if(!modal.open)modal.showModal()
   modal.scrollTop=0
 }

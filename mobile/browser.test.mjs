@@ -68,7 +68,7 @@ test('Mobile browser: empty guide, local journal, account, publication and offli
   const a=(await staff('editor_test')).call,b=(await staff('review_test')).call
   for(const entry of [item('area','area'),item('sector','sector','area'),
       item('rock','rock','sector',{lat:0,lon:0,visibility:'exact',photos:[{
-        id:'pic',alt:'Test image',author:'test',license:'test',proof:'test',verified:true,
+        id:'pic',alt:'Test image',author:'test',source:'test',license:'test',proof:'test',verified:true,
         rights:{online:true,offline:true,print:false,share:false},
         src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg=='
       }]}),

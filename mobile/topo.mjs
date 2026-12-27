@@ -289,7 +289,7 @@ export function openTopo({ rock, routes = [], routeId, photoId, onSelect, offlin
     image.src = photo.src
     for (const [i, thumb] of [...strip.children].entries()) thumb.setAttribute('aria-pressed', String(photos[i] === next))
     const date = Date.parse(photo.takenAt)
-    credit.textContent = 'Zdroj: ' + rock.source + '\nAutor: ' + (photo.author || 'Bez údaje') + '\nLicence: ' + (photo.license || 'Bez údaje') +
+    credit.textContent = 'Zdroj: ' + (photo.source || rock.source) + '\nAutor: ' + (photo.author || 'Bez údaje') + '\nLicence: ' + (photo.license || 'Bez údaje') +
       '\nPořízení: ' + (Number.isFinite(date) ? new Date(date).toLocaleDateString('cs-CZ', { timeZone: 'UTC' }) : 'Bez údaje')
   }
   photos.forEach((p, i) => {

@@ -63,6 +63,10 @@ export function openDB(path=defaultPath()) {
     );
     INSERT OR IGNORE INTO distribution VALUES(1,0,0);
     CREATE TABLE IF NOT EXISTS package_holds (start INTEGER PRIMARY KEY,end INTEGER);
+    CREATE TABLE IF NOT EXISTS collection_revisions (
+      id INTEGER NOT NULL, revision INTEGER NOT NULL, version INTEGER NOT NULL,
+      selection TEXT, ids TEXT NOT NULL, approvalHash TEXT, PRIMARY KEY(id,revision)
+    );
     CREATE TABLE IF NOT EXISTS regional_packages (
       id TEXT PRIMARY KEY, version INTEGER NOT NULL, selection TEXT NOT NULL,
       prepared TEXT NOT NULL, hash TEXT NOT NULL, approvalHash TEXT NOT NULL,

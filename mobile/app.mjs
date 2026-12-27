@@ -225,7 +225,15 @@ function render(){
 }
 function renderPage(){
   document.body.dataset.theme=read('theme','light')
-  brand.replaceChildren(el('b',{},'ROCKFIELD'),el('span',{},guide.online?'Katalog · '+guide.version:'Bez spojení'))
+  const field=document.body.dataset.theme==='sun'
+  const toggle=btn('Terén',()=>{
+    if(!field)save('previousTheme',document.body.dataset.theme)
+    save('theme',field?read('previousTheme','light'):'sun')
+    render()
+    brand.querySelector('button').focus({preventScroll:true})
+  },field?'primary':'chip',field?'Vypnout režim v terénu':'Zapnout režim v terénu')
+  toggle.setAttribute('aria-pressed',String(field))
+  brand.replaceChildren(el('b',{},'ROCKFIELD'),el('span',{},guide.online?'Katalog · '+guide.version:'Bez spojení'),toggle)
   nav.replaceChildren(...tabs.map((name,i)=>{
     const button=btn([icon(['map','rock','offline','book','flag'][i]),name],()=>go(i),tab===i?'current':'')
     if(tab===i)button.setAttribute('aria-current','page')

@@ -1,4 +1,4 @@
-# ROCKFIELD 0.3 · telefon, offline balíčky a soukromí
+# ROCKFIELD 0.4 · telefon, offline balíčky a soukromí
 
 ## Práce bez účtu
 
@@ -34,6 +34,18 @@ Při výpadku není možné zjistit nově odvolaná práva. Po připojení se od
 3. **Odeslat na server** je jednorázová akce. **Zapnout pro toto přihlášení** navíc průběžně synchronizuje vybrané zápisy oběma směry. Spouští se po místní úpravě, po návratu sítě a každou minutu ve viditelné aplikaci mimo otevřený formulář. Přihlášení a výběr pro automatiku se uchovávají v paměti.
 4. Odlišné změny stejného zápisu na obou stranách nebo smazání vyžadují nové rozhodnutí. Automatika se zastaví a obě strany zůstanou samostatné. V náhledu převzetí lze přidat obě verze. Místní výmaz nemaže server a naopak. **Zastavit synchronizaci** i odhlášení zamezí novým automatickým přenosům. Již odeslaný požadavek může doběhnout.
 5. Místní deník patří zařízení a zvolenému serveru. Po odhlášení je dostupný i bez účtu. Na sdíleném zařízení počítejte s přístupem dalších uživatelů k místním zápisům. Záloha je čitelný soubor včetně osobních snímků. Uložte ji do chráněného úložiště.
+
+## Správa vzdálených zápisů
+
+Po přihlášení otevřete **Profil a nastavení → Spravovat zápisy na serveru**. Uvidíte adresu serveru, uživatelské jméno a číslo verze. Zaškrtněte jen požadované zápisy.
+
+- **Převzít vybrané** zobrazí duplicity a konflikty před uložením do telefonu. Můžete si ponechat obě verze.
+- **Uložit vybrané do souboru** uloží čitelný soubor JSON bez fotografií. Můžete ho použít při obnově deníku. Exporty uchovávejte v soukromí.
+- **Smazat vybrané ze serveru** vyžaduje kontrolu výběru a heslo k účtu. Volba **Smazat deník na serveru** zahrne všechny zápisy z aktuálního náhledu. Souběžná změna na jiném zařízení výmaz zastaví. Zkontrolujte znovu aktuální seznam.
+
+Výmaz zastaví automatický přenos v tomto přihlášení. Jiný přihlášený telefon se o změně dozví až po spojení. Při chybějícím zápisu automatický přenos zastaví. Zápisy z něj lze vrátit jen novým výslovným výběrem. Výmaz na serveru nemaže dřívější soubory v zařízení ani zálohy. Lhůta uchování záloh v případném budoucím provozu dosud není určena.
+
+V Androidu uvádí profil verzi instalované aplikace. V záhlaví průvodce je samostatná verze vydaného katalogu.
 
 ## Přejímka
 

@@ -1,6 +1,6 @@
 # ROCKFIELD
 
-**Android a web · místní testovací verze 0.3.0**
+**Android a web · místní testovací verze 0.4.0**
 
 ROCKFIELD je nezávislý český lezecký průvodce ve vývoji. Soukromý deník a seznam úkolů můžete používat i bez účtu. Správci připravují katalog ve webové redakci. Vydané změny se do klienta přenášejí samostatně, bez nového APK.
 
@@ -17,6 +17,7 @@ V kořeni projektu s Node.js 24 spusťte `node server/main.mjs`. Otevřete [prů
 | Vyzkoušet okolí, terénní režim a volitelný přenos zápisů | [Offline a soukromí](docs/offline.md) |
 | Zadat položku, projít kontrolu a vydat změnu | [Návod pro správce](docs/admin-use.md) |
 | Nastavit vlastní údaje, vydat oblast nebo vrátit dávku | [Číselníky](docs/ciselniky.md), [oblastní balíčky](docs/regions.md) a [obnova](docs/obnova.md) |
+| Seřadit výběr cest nebo vyřídit hlášení | [Redakční kolekce](docs/kolekce.md) a [moderace](docs/moderace.md) |
 | Zkontrolovat původ, oprávnění a platnost | [Nezávislý registr D05](data-quality/README.md) |
 | Porozumět synchronizaci a uživatelským údajům | [Rozhraní v1](docs/api.md) a [server](docs/server.md) |
 | Rozlišit hotové části od dalších plánů | [Stav funkcí a omezení](docs/stav.md) |

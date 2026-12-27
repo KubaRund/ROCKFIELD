@@ -1,4 +1,4 @@
-# Stav místní testovací verze 0.3.0
+# Stav místní testovací verze 0.4.0
 
 Android, mobilní web, redakce a server se SQLite běží místně. **Katalog zůstává prázdný.** Žádné skutečné skály, cesty, obrázky ani zákresy nebyly převzaty. ČÚZK poskytuje na vyžádání skutečný topografický výřez a výškový model. Nejde o potvrzení přístupu.
 
@@ -36,16 +36,16 @@ Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí kon
 | F27 | Historie projektu u cesty řadí vlastní zápisy podle data. | mobile-private |
 | F28 | Deník filtruje podle vlastních štítků. | mobile-private |
 | F29 | Souhrn rozlišuje dny, přelezy, pokusy a nedatované záznamy. | mobile-private |
-| F30 | Obnově předchází kontrola duplicit a konfliktů. Záloha je čitelný soubor včetně osobních snímků. | mobile-private |
+| F30 | Obnově předchází kontrola duplicit a konfliktů. Místní záloha obsahuje i osobní snímky. Vzdálené texty lze jednotlivě obnovit, vyexportovat nebo po ověření smazat. | mobile-private, mobile-sync, server/private |
 | F31 | Detail rozlišuje datum zdroje, kontroly a stažení. Chybějící datum se neodhaduje. | guide-entry |
 | F32 | Přehled pro vyfiltrované cesty i detail uvádějí úroveň, zdroj, časy a stav. Při výpadku, rozporu či expiraci neslibují volný přístup. | guide-entry, visible-guide, mobile-field, qa |
 | F33 | Přehled uvádí čísla posledních dvou porovnaných vydání a změněná pole. Po úplném načtení bez předchozí verze změny neodhaduje. | guide-entry |
-| F34 | Hlášení má čas pozorování i přijetí a samostatnou moderaci. Přílohy hlášení zatím chybí. | mobile-private, server/private |
+| F34 | Hlášení odděluje čas pozorování od času přijetí. Neznámý čas lze označit. Veřejný katalog se hlášením nemění. Neveřejná fotografie vyžaduje samostatný souhlas a nezávislé schválení. | mobile-private, server/moderation, server/report-photo |
 | F37 | Terénní přepínač zvětší prvky a zvýší kontrast, vrátí předchozí motiv. Reálné slunce a rukavice čekají na zkoušku. | mobile-field |
 | F42 | Zámek omezuje posun jen u obrazu a má viditelné odemknutí. | topo |
 | F43 | Pořadí plánu upraví šipky. Plán neurčuje trasu. | mobile-private |
 | F44 | Po náhledu se předají vybrané veřejné položky a vlastní zpráva. Odkazy vyžadují dostupnou adresu HTTPS. | mobile-private, guide-entry |
-| F45 | Návrh opravy má pole, novou hodnotu, důvod a zdroj. Moderace sama nemění katalog. | mobile-private, admin/operations |
+| F45 | Návrh opravy má pole, novou hodnotu, důvod a zdroj. Odpověď je oddělená od interního komentáře. Odkaz na vydanou opravu vyžaduje odpovídající revizi. | mobile-private, admin/operations, server/moderation |
 | F46 | Hlasování je pouze pro účty s pozváním. Vlastník může pozvání zrušit. | mobile-private, server/private |
 | F47 | Šablona úkolů přidává neodškrtnuté kopie. | mobile-private |
 
@@ -62,6 +62,13 @@ Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí kon
 - [Obnova](obnova.md) vytvoří opravné návrhy z výběru archivních položek nebo ze schválených změn dávky. Znovu vyžaduje doklady a nezávislou kontrolu.
 - [Oblastní vydání](regions.md) vymezí území a textovou či obrazovou vrstvu. Telefon před převzetím ověřuje i soulad s povolenou částí katalogu. Změna verze vyžaduje nové vydání.
 
+## Doplňky ve verzi 0.4
+
+- Pověření k místním [číselníkům](ciselniky.md) platí pro konkrétní oblast. Převod jednotlivého údaje probíhá přes nové pole, náhled ztrát a nové schválení. Stupnice se nepřevádějí. Ověření pokrývají `local-fields` a `field-conversion`.
+- [Kolekce](kolekce.md) řadí skutečné vydané cesty ručně nebo podle zadaných podmínek. Kontrola při otevření seznamu i detailu chrání výběr po odvolání. Bez spojení se kolekce nezobrazí. Ověřuje `server/collections`.
+- [Moderace](moderace.md) rozlišuje oznámení, doplnění a výsledek pro autora. Přidělení případu nedává automaticky přístup k příloze. Provoz bez samostatného registru nepřijme fotografie hlášení.
+- [Deník](offline.md) ověřuje verzi výběru před výmazem na serveru. Starší textová poznámka se načte i bez data a cesty. Aplikace zobrazuje v profilu číslo instalovaného APK.
+
 ## Co brání plnému vydání
 
-Dosud chybí doložený lezecký obsah a jeho nezávislí správci. V D13 zbývají zejména místní varianty definic, automatické převody typů, redakční kolekce a přílohy hlášení. Zkoušky na fyzickém telefonu, přístupnost s TalkBack, GPS v terénu, systémový tisk, správa identit a druhého faktoru, bezpečnost provozu, uchování a výmaz záloh zůstávají otevřené. Změny obsahu neinstalují APK. Novou verzi instaluje uživatel. Produkční služba ani vydání v obchodě nebyly zřízeny.
+Dosud chybí doložený lezecký obsah a jeho nezávislí správci. V D13 zbývá například slučování duplicit se zachováním všech odkazů a jemnější oprávnění pro jednotlivá pole. Převody hodnot jsou ruční a jednotlivé. Zkoušky na fyzickém telefonu, přístupnost s TalkBack, GPS v terénu, systémový tisk, správa identit a druhého faktoru, bezpečnost provozu, uchování a výmaz záloh zůstávají otevřené. Změny obsahu neinstalují APK. Novou verzi instaluje uživatel. Produkční služba ani vydání v obchodě nebyly zřízeny.

@@ -55,4 +55,6 @@ Pro izolované průchody v prohlížeči nastavte `RF_PLAYWRIGHT` na cestu k lok
 
 Verze 0.3 přidává [číselníky a vlastní pole](ciselniky.md), [hromadnou obnovu a návrat importu](obnova.md) a [samostatná vydání vybraných oblastí a vrstev](regions.md). V každém případě se kontroluje přesná revize a příslušná oprávnění. Mapový výřez se ukládá samostatně.
 
-Oproti úplné studii D13 zbývají místní varianty globálních definic, převody typů, redakční kolekce, jemnější pravidla rozsahu a licencí, přílohy hlášení a nezávislé provozní ověření identity.
+Ve verzi 0.4 lze správu místních definic samostatně svěřit konkrétní osobě pro jednu oblast. Převod údaje na jiné pole vyžaduje náhled ztrát a nové schválení. [Redakční kolekce](kolekce.md) umožňují sestavit výběr cest a ověřit jej před publikací. [Moderace](moderace.md) odděluje odpověď oznamovateli od poznámek správce a evidence práv k neveřejné příloze.
+
+Oproti úplné studii D13 zbývá například hromadná změna typu pole, slučování duplicit se zachováním všech odkazů, přesnější vymezení práv na úrovni jednotlivých polí a provozní ověření identity. Nezávislé posouzení dokladů nelze nahradit vyplněním formuláře.

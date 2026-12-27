@@ -20,7 +20,7 @@ Import a přijetí snímků vyžadují zvláštní [souhlasy v registru](server.
 
 ## Android
 
-Pro sestavení použijte Node.js 24, JDK 17, Android SDK Platform 36 a Build Tools 36.0.0. Nastavte `JAVA_HOME` a `ANDROID_HOME`. Alternativně lze přímo určit adresáře `RF_PLATFORM` s android.jar a `RF_BUILD_TOOLS` s aapt2. Z kořene spusťte `node android/build.mjs`. Výstup je `build/ROCKFIELD-0.3.0.apk`, minimální Android 10, cílový Android 16. Testovací podpis se vytvoří v `.local`. Pro aktualizace na stejném zařízení jej ponechte místně. Nezveřejňujte klíč a nepoužívejte jej k produkčnímu vydání.
+Pro sestavení použijte Node.js 24, JDK 17, Android SDK Platform 36 a Build Tools 36.0.0. Nastavte `JAVA_HOME` a `ANDROID_HOME`. Alternativně lze přímo určit adresáře `RF_PLATFORM` s android.jar a `RF_BUILD_TOOLS` s aapt2. Z kořene spusťte `node android/build.mjs`. Výstup je `build/ROCKFIELD-0.4.0.apk`, minimální Android 10, cílový Android 16. Testovací podpis se vytvoří v `.local`. Pro aktualizace na stejném zařízení jej ponechte místně. Nezveřejňujte klíč a nepoužívejte jej k produkčnímu vydání.
 
 Pro emulátor použijte v **Nastavit server** adresu `http://10.0.2.2:8787`. Pro telefon připojený k vývojovému počítači lze použít `adb reverse tcp:8787 tcp:8787` a nastavit `http://127.0.0.1:8787`. Bez propojení se serverem zůstanou dostupné místní zápisy. Server neotevírejte do veřejné sítě.
 
@@ -29,4 +29,4 @@ Pro emulátor použijte v **Nastavit server** adresu `http://10.0.2.2:8787`. Pro
 - `node --test` spustí automatické testy. Bez Playwrightu se testy v prohlížeči přeskočí.
 - `node data-quality/tests/integration.mjs` ověří prázdné vydání a aplikaci změn bez zápisu do běžné databáze.
 - Pro kompletní kontrolu nainstalujte mimo repozitář Playwright Core 1.55.0 a Chrome. Nastavte `RF_PLAYWRIGHT` na absolutní cestu k souboru index.js balíčku a `RF_CHROME` na spustitelný soubor prohlížeče. Se sestavovacími nástroji Android spusťte **`node tests/acceptance.mjs`**. Zahrnuje dočasné testovací databáze, samostatné relace redakce a mobilní průvodce, kontrolu D05 a nové sestavení s kontrolou obsahu a podpisu APK.
-- Instalaci na určené testovací zařízení ověřte přes `adb install -r build/ROCKFIELD-0.3.0.apk`. V prázdném katalogu zkontrolujte přepnutí serveru, deník bez účtu, návrat z profilu a vypnutý automatický okruh. Ověření balíčku samo o sobě neověří displej, GPS ani chování v terénu.
+- Instalaci na určené testovací zařízení ověřte přes `adb install -r build/ROCKFIELD-0.4.0.apk`. V prázdném katalogu zkontrolujte přepnutí serveru, deník bez účtu, návrat z profilu a vypnutý automatický okruh. Ověření balíčku samo o sobě neověří displej, GPS ani chování v terénu.

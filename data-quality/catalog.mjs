@@ -7,7 +7,7 @@ const labels = ['name', 'source', 'description', 'access', 'approach', 'descent'
   'orientation', 'material', 'protection', 'grade', 'scale','surface','terrain','routeType']
 const fields = [...labels, 'id', 'kind', 'parentId', 'rights', 'demo', 'verified', 'revision', 'aliases',
   'height', 'length', 'gradeOrder', 'lat', 'lon', 'visibility', 'checkedAt', 'changedAt',
-  'expiresAt', 'restrictions', 'photos','width','inclination','order']
+  'expiresAt', 'restrictions', 'photos','width','inclination','order','attributes']
 
 // Exact JSON representation, including field order. The registry must be trusted separately.
 export function digest(data) {
@@ -25,6 +25,58 @@ export function shape(row, keys) {
 
 const text = v => typeof v === 'string' && v.trim().length > 0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(v)
 const validList = a => Array.isArray(a) && a.every(text) && new Set(a).size === a.length
+
+const short = v => text(v) && v.trim()===v && v.length<=80 && !/[\n\r\t]/.test(v)
+export function checkDefinition(d) {
+  const options = ['choice','multi','scale'].includes(d?.type)
+  const keys = ['id','label','kind','type','filter','revision']
+  if (options) keys.push('choices')
+  if (d?.type==='scale') keys.push('source')
+  if (d?.type==='number') keys.push('unit')
+  shape(d,keys)
+  requireValid(short(d.id) && /^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(d.id) &&
+    short(d.label) && kinds.includes(d.kind) && typeof d.filter==='boolean' &&
+    Number.isSafeInteger(d.revision) && d.revision>0, 'field definition')
+  requireValid(options || ['number','date','text','link'].includes(d.type), 'field type')
+  if (d.type==='number') requireValid(['m','cm','km','min','h','°','%','ks'].includes(d.unit),'unit')
+  if (options) requireValid(validList(d.choices) && d.choices.length>0 &&
+    d.choices.length<=100 && d.choices.every(short),'choices')
+  if (d.type==='scale') requireValid(d.kind==='route' && !d.filter && text(d.source) &&
+    d.source.length<=2000 && d.choices.length>=2,'scale')
+}
+
+function validAttribute(d,v) {
+  switch(d.type) {
+    case 'number': return Number.isFinite(v) && v>=0 && v<=Number.MAX_SAFE_INTEGER &&
+      (d.unit!=='ks' || Number.isInteger(v)) && (d.unit!=='°' || v<=360)
+    case 'multi': return validList(v) && v.length>0 && v.every(x=>d.choices.includes(x))
+    case 'choice': return d.choices.includes(v)
+    case 'date': return short(v) && /^\d{4}-\d\d-\d\d$/.test(v) && Number.isFinite(instant(v+'T00:00:00Z'))
+    case 'text': return text(v) && v.length<=1000 && !/[\n\r\t]/.test(v)
+    case 'link': {
+      const url=text(v) && v.length<=500 && URL.parse(v)
+      return url?.protocol==='https:' && !url.username && !url.password && !url.search && !url.hash
+    }
+    default: return false
+  }
+}
+
+// Each field is covered by the same source, rights, expiry and exact release hash as its row.
+export function checkAttributes(item) {
+  if (!Object.hasOwn(item,'attributes')) return
+  const attrs=item.attributes
+  requireValid(Array.isArray(attrs) && attrs.length>0 && attrs.length<=40,'attributes')
+  const ids=new Set()
+  for (const a of attrs) {
+    shape(a,['definition','value','verified','source','checkedAt'])
+    const d=a.definition
+    checkDefinition(d)
+    requireValid(d.kind===item.kind && !ids.has(d.id) && validAttribute(d,a.value),'attribute value')
+    requireValid(a.verified===true && a.source===item.source && instant(a.checkedAt)<=instant(item.checkedAt),
+      'attribute evidence')
+    ids.add(d.id)
+  }
+}
 
 function checkRights(rights) {
   shape(rights, [...channels,'export'])
@@ -47,6 +99,7 @@ function checkRule(rule, time) {
 
 function checkItem(item, time) {
   shape(item, fields)
+  checkAttributes(item)
   requireValid(text(item.id) && /^[a-zA-Z0-9_-]{1,80}$/.test(item.id) && kinds.includes(item.kind), 'id or kind')
   requireValid(item.demo === false && item.verified === true, 'verified non-demo item expected')
   requireValid(Number.isSafeInteger(item.revision) && item.revision > 0, 'revision')

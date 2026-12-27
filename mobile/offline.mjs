@@ -56,6 +56,7 @@ export function permitted(snapshot,staging=false){
     }
   }
   const packs=Object.fromEntries(Object.entries(snapshot.packs||{}).filter(([id])=>keep.has(id)))
+  const liveRoutes=new Set(snapshot.items.filter(x=>x.kind==='route'&&keep.has(x.id)&&unexpired(x)).map(x=>x.id))
   const items=snapshot.items.filter(x=>keep.has(x.id)).map(x=>{
     const row={...x}
     if(!unexpired(x)){
@@ -66,7 +67,7 @@ export function permitted(snapshot,staging=false){
       return row
     }
     row.photos=(x.photos||[]).filter(permittedPhoto).map(p=>{
-      const copy={...p,lines:(p.lines||[]).filter(l=>keep.has(l.routeId)&&l.verified)}
+      const copy={...p,lines:(p.lines||[]).filter(l=>liveRoutes.has(l.routeId)&&l.verified)}
       if(!staging&&!Object.hasOwn(packs,x.id))delete copy.src
       return copy
     })
@@ -110,6 +111,28 @@ async function disk(value){
     })
   }finally{db.close()}
 }
+export async function verifyOffline(snapshot,pkg){
+  const {manifest:m,sync}=pkg
+  const fail=()=>{throw Error('Neshoda offline vydání. Kopie byla pozastavena.')}
+  if(m?.schema!==1||m.use!=='offline'||sync.version!==snapshot.version||
+      m.baseVersion!==0||sync.deleted.length||!Number.isFinite(Date.parse(m.generatedAt))||
+      Date.parse(m.generatedAt)>Date.now()+60000||
+      (m.reviewAt!==null&&!(Date.now()<Date.parse(m.reviewAt))))fail()
+  const hash=async value=>{
+    const raw=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))
+    return [...new Uint8Array(raw)].map(x=>x.toString(16).padStart(2,'0')).join('')
+  }
+  const sorted=[...sync.items].sort((a,b)=>a.id===b.id?0:a.id<b.id?-1:1)
+  if(m.syncHash!==await hash(sync)||m.targetHash!==await hash({version:sync.version,items:sorted}))fail()
+  const expected=permitted(snapshot).items
+  if(expected.length!==sync.items.length||snapshot.items.some(x=>x.photos?.length))fail()
+  const index=new Map(snapshot.items.map(x=>[x.id,x]))
+  for(const row of sync.items){
+    const r={...index.get(row.id)}
+    if(!('photos' in row)&&r.photos?.length===0)delete r.photos
+    if(!r.rights?.offline||!unexpired(r)||!r.expiresAt||JSON.stringify(r)!==JSON.stringify(row))fail()
+  }
+}
 let refreshing
 export function refreshGuide(){
   if(!refreshing)refreshing=refresh().finally(()=>{refreshing=null})
@@ -123,9 +146,21 @@ async function refresh(){
   if(active)return guide
   let next
   try{
-    const since=guide.online?guide.version:0
+    const since=guide.online&&!guide.withdrawn?guide.version:0
     const delta=await request('/sync?since='+since+'&lite=1')
-    next=merge(since?guide:blank(),delta)
+    next=merge(since&&!delta.withdrawn?guide:blank(),delta)
+    next.withdrawn=!!delta.withdrawn
+    next.redraw=delta.items.length>0||delta.deleted.length>0
+    if(delta.offline||globalThis.Rockfield){
+      try{
+        await verifyOffline(next,delta.offline)
+        next.reviewAt=delta.offline.manifest.reviewAt
+      }catch(e){
+        guide=blank()
+        await disk(null)
+        throw e
+      }
+    }
     if(!since){
       // A full refresh after reconnect may reuse only unchanged permitted files.
       for(const row of next.items.filter(r=>r.kind==='rock')){
@@ -149,7 +184,7 @@ async function refresh(){
 
 export async function openPhotos(id){
   const item=guide.items.find(x=>x.kind==='rock'&&x.id===id)
-  if(!item||!guide.online||!unexpired(item))throw Error('Podklad není dostupný.')
+  if(globalThis.Rockfield||!item||!guide.online||!unexpired(item))throw Error('Podklad není dostupný.')
   const fresh=await request('/items/'+encodeURIComponent(id))
   if(!valid(fresh)||fresh.id!==id||fresh.revision!==item.revision||!guide.online||
      !guide.items.includes(item))throw Error('Změna vydání. Aktualizujte katalog.')

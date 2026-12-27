@@ -42,7 +42,9 @@ export function studio({all,find,go,openRoute,render}){
     }
     popup('Profil a nastavení',title('Vzhled'),group(['Lesní světlo','Břidlice','Rukavice a slunce'],['light','night','sun'].indexOf(read('theme','light')),i=>{
       save('theme',['light','night','sun'][i]);render();profile()
-    }),card(label('Server průvodce',base),btn('Použít server',async()=>{
+    }),card(label('Server průvodce',base),
+      fine('Adresa včetně https://. Pro emulátor použijte http://10.0.2.2:8787. Místní obsah je oddělený podle serveru.'),
+      btn('Použít server',async()=>{
       await setBase(base.value.trim());user=null;location.reload()
     })),user?[title(user.username),fine('Synchronizace jen po výběru a potvrzení.'),btn('Synchronizace deníku',syncDialog,'primary'),
       btn('Odhlásit',async()=>{try{await api('/logout',{})}finally{user=null;profile();render()}}),

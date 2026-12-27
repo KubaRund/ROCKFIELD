@@ -5,6 +5,7 @@ import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
+import {authorizePublication,distribution} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
 const maxBytes=10*1024*1024
@@ -40,21 +41,34 @@ function serve(path,res) {
   res.setHeader('content-type',types[filename.split('.')[1]]+'; charset=utf-8')
   res.end(bytes)
 }
-function route(db,req,url,b,test) {
+function route(db,req,url,b,test,registry,restricted) {
   const {method}=req
   const staff=url.pathname.startsWith('/api/v1/admin/')
   const path=url.pathname.slice(staff?13:7)
-  if(method==='GET'&&!staff&&(path==='/sync'||path.startsWith('/items/')))return guide(db,path,url.searchParams)
+  if(method==='GET'&&!staff&&(path==='/sync'||path.startsWith('/items/')))
+    return restricted?distribution(db,path,url.searchParams,registry):guide(db,path,url.searchParams)
   if(method==='POST'&&(path==='/login'||(!staff&&path==='/register')))return login(db,b,staff,path==='/register')
   const who=authorize(db,req.headers.authorization,staff)
   if(method==='POST'&&path==='/logout') {
     db.run('DELETE FROM sessions WHERE id=?',who.id)
     return {ok:true}
   }
-  if(staff)return administration(db,who,method,path,b,test)
+  if(staff){
+    if(restricted){
+      check(!['/import','/export'].includes(path),403,'Dávkové přenosy nejsou povoleny.')
+      if(path==='/drafts')check(!b.item?.photos?.length,403,'Přílohy a topo nejsou povoleny.')
+    }
+    const result=administration(db,who,method,path,b,test)
+    if(path==='/state')result.restricted=restricted
+    const publish=path.match(/^\/drafts\/([a-f0-9-]+)\/publish$/)
+    if(restricted&&publish)authorizePublication(db,publish[1],registry)
+    return result
+  }
   return personal(db,who,method,path,b)
 }
-export function createServer({dbPath,seed}={}) {
+export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS}={}) {
+  const restricted=!Array.isArray(seed)
+  if(!restricted)check(process.env.NODE_TEST_CONTEXT && dbPath,403)
   const db=openDB(dbPath)
   const test=Array.isArray(seed)&&seed.length>0
   try {initialize(db,seed)} catch(e){db.close();throw e}
@@ -80,7 +94,7 @@ export function createServer({dbPath,seed}={}) {
       const prior=failures.get(ip)
       if(prior?.until<=Date.now())failures.delete(ip)
       check((failures.get(ip)?.count||0)<20,429)
-      const value=db.tx(()=>route(db,req,url,b,test))
+      const value=db.tx(()=>route(db,req,url,b,test,registry,restricted))
       res.end(JSON.stringify(value))
     }catch(e) {
       const status=e instanceof ApiError?e.status:500

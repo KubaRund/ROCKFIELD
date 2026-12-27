@@ -12,11 +12,11 @@ export function item(id,kind,parentId=null,extra={}) {
 export const seed=[item('A','area'),item('S','sector','A'),item('K','rock','S'),
   item('R','route','K',{grade:'4+'}),item('B','area'),item('X','sector','B')]
 
-export async function setup(t,initial=seed) {
+export async function setup(t,initial=seed,strict=null) {
   const dir=mkdtempSync(join(tmpdir(),'rf-'))
   const dbPath=join(dir,'test.sqlite')
   const {createServer}=await import('./main.mjs')
-  const server=createServer({dbPath,seed:initial})
+  const server=createServer(strict?{dbPath,...strict}:{dbPath,seed:initial||[]})
   server.listen(0,'127.0.0.1')
   await once(server,'listening')
   t.after(async()=>{

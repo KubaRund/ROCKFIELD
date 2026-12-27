@@ -246,7 +246,7 @@ async function sync(){
     if(next.online)await autoDownload(next)
     const changed=guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length
     guide=next
-    if(changed||detailId)render()
+    if(changed||detailId||next.redraw&&tab<=2)render()
   }catch{
     guide=disconnect()
     render()

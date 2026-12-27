@@ -43,9 +43,10 @@ export function toast(message){
   t.textContent=message
   timer=setTimeout(()=>t.hidden=true,4500)
 }
-export const read=(key,fallback)=>JSON.parse(localStorage.getItem('rf.mobile.'+key)||'null')??fallback
+const prefix='rf.mobile.'+(localStorage.getItem('rf.endpoint')||'')+'.'
+export const read=(key,fallback)=>JSON.parse(localStorage.getItem(prefix+key)||'null')??fallback
 export function save(key,obj){
-  try{localStorage.setItem('rf.mobile.'+key,JSON.stringify(obj))}
+  try{localStorage.setItem(prefix+key,JSON.stringify(obj))}
   catch{throw Error('Uložení selhalo. Zkontrolujte volné místo.')}
 }
 export const day=d=>d&&Number.isFinite(Date.parse(d))?new Date(d).toLocaleDateString('cs-CZ'):'Bez údaje'

@@ -135,7 +135,7 @@ export function visible(item,map,light=false) {
 
 export function initialize(db,seed) {
   db.tx(()=>{
-    const test=Number(Array.isArray(seed)&&seed.length>0)
+    const test=Number(Array.isArray(seed))
     db.run('CREATE TABLE IF NOT EXISTS dataset (test INTEGER NOT NULL)')
     if(db.one('SELECT version FROM release')) {
       check(db.one('SELECT test FROM dataset')?.test===test,409,'Oddělte testovací a běžnou databázi')

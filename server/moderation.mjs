@@ -136,6 +136,11 @@ export function moderate(db,who,map,inScope,id,b,photoMethod){
   if(photoMethod)return staffPhoto(db,who,r,b,photoMethod)
   matches(r,b)
   only(b,['revision','status','comment','reply','assignee','relatedId','publication','allowPhoto'])
+  if(who.role==='moderator'&&!r.assignee){
+    // The unclaimed queue shows only metadata. Read the case after claiming
+    // it and use the new revision for any response or decision.
+    check(b.status==='assigned'&&!b.reply&&!b.relatedId&&!b.publication,403)
+  }
   check(['new','assigned','waiting','forwarded','resolved','rejected'].includes(b.status))
   check(!closed(r.status)||['new','assigned'].includes(b.status),409,'Případ nejprve znovu otevřete.')
   const reply=b.reply??''

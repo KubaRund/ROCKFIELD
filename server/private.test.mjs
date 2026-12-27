@@ -77,7 +77,13 @@ test('moderation cannot update catalogue or act outside assigned area',async t=>
   const {id}=await a('/reports',report)
   const other=await a('/reports',{...report,itemId:'X'})
   await mod('/reports/'+other.id,{status:'assigned',comment:'x'},403)
-  await mod('/reports/'+id,{status:'resolved',comment:'OK'})
+  for(const status of ['resolved','rejected','waiting','forwarded']){
+    await mod('/reports/'+id,{revision:0,status,comment:'OK',reply:'TEST'},403)
+  }
+  await mod('/reports/'+id,{revision:0,status:'assigned',comment:'TEST',reply:'TEST'},403)
+  assert.equal((await mod('/state')).reports[0].unclaimed,true)
+  await mod('/reports/'+id,{revision:0,status:'assigned',comment:'TEST'})
+  await mod('/reports/'+id,{revision:1,status:'resolved',comment:'OK'})
   const {reports}=await mod('/state')
   assert.equal(reports.length,1)
   assert.equal(reports[0].status,'resolved')

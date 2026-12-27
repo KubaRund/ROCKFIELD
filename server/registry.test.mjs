@@ -248,6 +248,7 @@ test('package controls require owner and a current version and permit safe pause
   const hold=await a('/packages')
   assert.equal(hold.paused,true)
   const hidden=await get('/sync?since='+sync.version)
+  assert.ok(hidden.version>sync.version)
   assert.equal(hidden.withdrawn,true)
   assert.deepEqual(hidden.deleted,['a'])
   await get('/items/a',undefined,404)
@@ -260,6 +261,10 @@ test('package controls require owner and a current version and permit safe pause
   const back=await get('/sync?since='+hidden.version)
   assert.deepEqual(back.items.map(x=>x.id),['a'])
   assert.ok(back.version>hidden.version)
+  const uninterrupted=await get('/sync?since='+sync.version)
+  assert.deepEqual(uninterrupted.items,[])
+  assert.deepEqual(uninterrupted.deleted,[])
+  assert.equal(uninterrupted.version,back.version)
   const audit=(await a('/state')).audit
   for(const action of ['verify','pause','resume'])
     assert.ok(audit.some(r=>r.action==='package:'+action&&r.actor==='writer'))

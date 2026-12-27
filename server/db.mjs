@@ -47,6 +47,7 @@ export function openDB(path=defaultPath()) {
       singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL, revoked INTEGER NOT NULL
     );
     INSERT OR IGNORE INTO distribution VALUES(1,0,0);
+    CREATE TABLE IF NOT EXISTS package_holds (start INTEGER PRIMARY KEY,end INTEGER);
     CREATE TABLE IF NOT EXISTS imports (batch TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
     CREATE TABLE IF NOT EXISTS events (
       id INTEGER PRIMARY KEY,at TEXT,actor TEXT,action TEXT,target TEXT,reason TEXT

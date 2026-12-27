@@ -38,6 +38,7 @@ test('temporary role ends for active sessions, new logins and approval awaiting 
   const login=(expected=200)=>client()('/admin/login',{username:'checker',
     password:reviewer.password,otp:reviewer.newOtp()},expected)
   const who=await login()
+  assert.equal(who.expiresAt,expiresAt)
   const check=client(who.token,'/admin')
   const {id}=await owner.call('/drafts',{item:{...seed[3],length:11},reason:'test'})
   await owner.call('/drafts/'+id+'/submit',{})

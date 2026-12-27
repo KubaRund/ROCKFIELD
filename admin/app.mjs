@@ -342,16 +342,33 @@ function preview(i){
  (i.attributes||[]).map(a=>row(e(a.definition.label),e(Array.isArray(a.value)?a.value.join(', '):a.value)+' '+e(a.definition.unit))).join('')+
  '<small>'+e(i.source)+'<br>Kontrola · '+date(i.checkedAt)+'</small></div>'
 }
+function archivedDraft(archived,source=archived){
+ // Older archives can still carry grants. Keep the last warning text and
+ // scope, never verification or attachments from a previous revision.
+ const draft=fromHistory({...source,restrictions:archived.restrictions},archived.revision)
+ for(const key of ['photos','attributes','source','proof','checkedAt','changedAt','expiresAt'])delete draft[key]
+ for(const rule of draft.restrictions||[]){
+   delete rule.source
+   delete rule.checkedAt
+   delete rule.reviewAt
+ }
+ // The registry compares exact JSON. Retain the archive's field order, but
+ // leave cleared values absent from the request until the editor enters them.
+ const order=Object.fromEntries(Object.keys(archived)
+   .filter(key=>!['photos','attributes'].includes(key))
+   .map(key=>[key,archived[key]===null?null:undefined]))
+ return {...order,...draft}
+}
 function catalog(){
  if(page==='topo'&&!can('media'))return panel('Fotky a topo',note('Příjem snímků a top není povolen. Registr schvaluje pouze textová data nebo chybí oprávnění k úpravám.'))
  const active=page==='topo'?filtered().filter(i=>i.kind==='rock'):filtered()
- if((page==='topo'&&record?.kind!=='rock')||(!dirty&&q&&record?.revision&&!active.includes(item(record.id))))replace(active[0])
+ if((page==='topo'&&record?.kind!=='rock')||(!dirty&&q&&record?.revision&&item(record.id)&&!active.includes(item(record.id))))replace(active[0])
  const tree=(parentId)=>scoped().filter(i=>i.parentId===parentId).map(i=>
    (active.includes(i)||active.some(a=>branch(scoped(),i.id).includes(a))?
     (active.includes(i)?btn(e(i.name)+' '+e(i.grade||''),()=>go(page,i),i.kind+(record?.id===i.id?' on':'')):'<small>'+e(i.name)+'</small>')+tree(i.id):'')).join('')
  const left=panel('Strom oblasti',(q?btn('Zrušit hledání',()=>{q='';render()}):'')+
  '<div class="tree">'+(tree(null)||empty('Nenalezeno.'))+'</div>'+
- (editor()?'<details><summary>Archiv ('+state.archived.length+')</summary>'+state.archived.map(i=>btn(e(i.name)+' · Obnovit',()=>go('catalog',i))).join('')+'</details>':''))
+ (editor()?'<details><summary>Archiv ('+state.archived.length+')</summary>'+state.archived.map(i=>btn(e(i.name)+' · Obnovit',()=>go('catalog',archivedDraft(i)))).join('')+'</details>':''))
  const i=record
  if(!i)return '<div class="cols">'+left+panel('',empty('Vyberte položku ve stromu nebo ji nejprve založte v katalogu.'))+'</div>'
  const previous=item(i.id)
@@ -368,6 +385,8 @@ function catalog(){
  const body=`<div class="stack"><div class="row"><code>${e(i.id)} / v${e(i.revision)}</code>
  ${previous&&publisher()?btn('Archivovat',archive,'danger'):''}</div>
  ${page==='topo'?topo(i):page==='rules'?rules(i):formFields(i)}
+ ${page==='catalog'&&state.archived.some(a=>a.id===i.id)?
+   note('Obnova vyžaduje novou kontrolu omezení, původu a práv. Přílohy a vlastní pole se nepřebírají.')+rules(i):''}
  <hr><h3>Původ a práva</h3>${restricted()?note('Vydání vyžaduje expiraci a nezávislé schválení v registru pro přesnou podobu veřejné revize a povolené použití.'):''}${field(i,'source','Veřejná citace')}
  <div class="grid">${['checkedAt','changedAt','expiresAt'].map(k=>field(i,k,label[k],'datetime-local')).join('')}</div>
  ${licenses(i)}
@@ -546,8 +565,9 @@ function drafts(){
  },k==='delete'||k==='return'?'danger':'primary')).join('')
  const restore=()=>{
    const archived=state.archived.find(i=>i.id===d.item.id)
-   const old=d.status==='published'||archived||current&&current.revision!==d.item.revision
-   const draft=old?fromHistory(d.item,current?.revision??archived?.revision??d.item.revision,current?.photos):structuredClone(d.item)
+   if(archived)return go('catalog',archivedDraft(archived,d.item))
+   const old=d.status==='published'||current&&current.revision!==d.item.revision
+   const draft=old?fromHistory(d.item,current?.revision??d.item.revision,current?.photos):structuredClone(d.item)
    draft.verified=false
    go('catalog',draft)
  }

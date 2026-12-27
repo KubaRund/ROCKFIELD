@@ -7,7 +7,8 @@ const shell=$('#shell')
 const brand='<div class="brand"><svg width="37" height="27" viewBox="0 0 42 27" aria-hidden="true"><path fill="currentColor" d="M1 25 12 6 18 4 14 14 24 1 32 9 23 25H16L22 12 9 25ZM27 25 34 12 41 25Z"/></svg>ROCKFIELD</div>'
 // Rendering only uses trusted templates and escaped user content.
 const pages={home:'Přehled',catalog:'Katalog',rules:'Omezení',reports:'Moderace',topo:'Fotky a topo',import:'Import',drafts:'Návrhy a vydání',offline:'Offline balíčky',roles:'Role a přístup',audit:'Historie změn',export:'Export'}
-const icons=['▤','⌘','△','◫','▧','↓','✓','▦','◎','↺','⇩']
+pages.tasks='Úkoly'
+const icons=['▤','⌘','△','◫','▧','↓','✓','▦','◎','↺','⇩','◷']
 const kinds={area:'Oblast',sector:'Sektor',rock:'Skála',route:'Cesta'}
 const roles={owner:'Vlastník',editor:'Editor',reviewer:'Kontrolor',publisher:'Vydavatel',moderator:'Moderátor',disabled:'Pozastaveno'}
 const statuses={submitted:'V kontrole',approved:'Schváleno',draft:'Návrh',returned:'Vráceno',published:'Vydáno'}
@@ -34,7 +35,7 @@ const can=action=>permits(state,me.role,action)
 const own=()=>me.role==='owner'
 const editor=()=>own()||['editor','reviewer'].includes(me.role)
 const publisher=()=>own()||me.role==='publisher'
-const allowed=p=>own()||(['home','catalog','rules','topo','offline','roles'].includes(p)||p==='reports'&&me.role==='moderator'||p==='drafts'&&me.role!=='moderator')
+const allowed=p=>own()||(['home','catalog','rules','topo','offline','roles','tasks'].includes(p)||p==='reports'&&me.role==='moderator'||p==='drafts'&&me.role!=='moderator')
 const scoped=()=>branch(state.items,area)
 const filtered=()=>scoped().filter(i=>matches(i,q))
 const badge=v=>'<span class="badge">'+e(v)+'</span>'
@@ -105,7 +106,7 @@ async function send(path,body,target=page,method){
 }
 function render(){
  callbacks=[]
- const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline}
+ const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
  const content=views[page]()
  shell.innerHTML=`<nav aria-label="Správa">${brand}
  ${Object.keys(pages).map((p,n)=>allowed(p)?btn('<span aria-hidden="true">'+icons[n]+'</span>'+pages[p],()=>go(p),page===p?'on':''):'').join('')}
@@ -124,6 +125,51 @@ function render(){
  <div class="title"><h1>${e(page==='home'?'Přehled oblasti':pages[page])}</h1>
  <div class="tools">${own()?btn('↓ Načíst soubor',()=>go('import')):''}${editor()?btn('＋ Přidat položku',create,'primary'):''}</div></div>${content}</main></div>`
 }
+let workFilter='all'
+const late=t=>!['closed','done'].includes(t.status)&&Date.parse(t.due)<Date.now()
+function workQueue(){
+ const records=scoped()
+ const fields=['restrictions','source','photos','access','protection','grade','rights','description']
+ const staff=Object.fromEntries(state.users.filter(u=>u.role!=='disabled'&&
+   (!u.expiresAt||Date.parse(u.expiresAt)>Date.now())).map(u=>[u.username,u.username]))
+ const assignees={'':'Bez přiřazení',...staff}
+ const states={open:'Otevřeno',waiting:'Čeká na zdroj',done:'Zpracováno',closed:'Uzavřeno'}
+ const create=own()&&records.length?panel('Naplánovat kontrolu',`<form class="stack" ${bind(f=>{
+   const data=Object.fromEntries(new FormData(f))
+   data.due=new Date(data.due+'Z').toISOString()
+   workFilter='all'
+   return send('/tasks',data)
+ },'submit')}>
+ <label>Položka úkolu<select name="itemId">${opt(options(records))}</select></label>
+ <label>Pole kontroly<select name="field">${opt(Object.fromEntries(fields.map(k=>[k,label[k]])))}</select></label>
+ <label>Pověřený správce<select name="assignee">${opt(assignees)}</select></label>
+ <label>Priorita<select name="priority">${opt({normal:'Běžná',urgent:'Naléhavá'})}</select></label>
+ ${text('due','Termín (UTC)','datetime-local')}${text('reason','Zadání')}
+ <button class="primary">Vytvořit úkol</button></form>`):''
+ const filters={all:'Vše',mine:'Moje',free:'Nepřiřazené',waiting:'Čeká na zdroj',over:'Po termínu'}
+ const tasks=(state.tasks||[]).filter(t=>(!area||records.some(r=>r.id===t.itemId))&&
+   ({all:true,mine:t.assignee===me.username,free:!t.assignee,waiting:t.status==='waiting',over:late(t)})[workFilter])
+   .sort((a,b)=>Number(b.priority==='urgent')-Number(a.priority==='urgent')||Date.parse(a.due)-Date.parse(b.due))
+ const jobs=tasks.map(t=>{
+   const target=item(t.itemId)
+   const update=(status,extra={})=>{
+     const reason=own()?prompt('Důvod změny úkolu'):undefined
+     if(own()&&!reason?.trim())return
+     return send('/tasks/'+t.id,{revision:t.revision,status,reason,...extra})
+   }
+   return '<div class="stack">'+row(target?btn(e(target.name)+' · '+e(label[t.field]),()=>go(t.field==='restrictions'?'rules':'catalog',target)):e(t.itemId),badge(states[t.status]))+
+     '<p>'+e(t.reason)+'</p>'+row((t.priority==='urgent'?'Naléhavé · ':'')+e(t.assignee||'Bez přiřazení'),date(t.due))+
+     (late(t)?note('Po termínu'):'')+
+     (t.status==='closed'?'':'<div class="tools">'+(target?btn('Čekat na zdroj',()=>update('waiting'))+
+       btn('Označit zpracované',()=>update('done')):'')+(own()?btn('Uzavřít úkol',()=>update('closed')):'')+'</div>'+
+       (own()&&target?`<form class="stack" ${bind(f=>update('open',{assignee:f.elements.assignee.value,
+         due:new Date(f.elements.due.value+'Z').toISOString()}),'submit')}>
+         <label>Předat správci<select name="assignee">${opt(assignees,t.assignee)}</select></label>
+         ${text('due','Nový termín (UTC)','datetime-local','required value="'+e(t.due.slice(0,16))+'"')}
+         <button>Předat a otevřít</button></form>`:''))+'</div>'
+ })
+ return '<div class="cols">'+panel('Fronta kontrol','<label>Zobrazit<select '+bind(el=>{workFilter=el.value;render()},'change')+'>'+opt(filters,workFilter)+'</select></label>'+list(jobs))+create+'</div>'
+}
 function home(){
  const items=scoped(),routes=items.filter(i=>i.kind==='route')
  const issues=items.filter(i=>i.restrictions?.length&&rulesSummary(i.restrictions).status==='Neověřeno')
@@ -133,7 +179,9 @@ function home(){
  const incoming=state.reports.filter(r=>!['rejected','resolved'].includes(r.status)&&items.some(i=>i.id===r.itemId))
  const count=(n,t,p)=>btn('<strong>'+String(n).padStart(2,'0')+'</strong>'+t,()=>go(p))
  const stat=(title,pred)=>{const n=routes.filter(pred).length;return row(title,n+' / '+routes.length)+'<progress aria-label="'+title+'" max="'+routes.length+'" value="'+n+'"></progress>'}
- const tasks=[...issues.map(i=>row('△ '+e(i.name),btn('Ověřit omezení',()=>go('rules',i)))),
+ const tasks=[...(state.tasks||[]).filter(t=>late(t)&&items.some(i=>i.id===t.itemId)).map(t=>
+   row('Po termínu · '+e(item(t.itemId).name),btn('Otevřít úkoly',()=>{workFilter='over';go('tasks')}))),
+ ...issues.map(i=>row('△ '+e(i.name),btn('Ověřit omezení',()=>go('rules',i)))),
  ...expiring.map(i=>row(e(i.name)+' · '+date(i.expiresAt),btn(Date.parse(i.expiresAt)<=Date.now()?'Platnost skončila':'Vyprší do týdne',()=>go('catalog',i)))),
  ...incoming.map(r=>row(e(item(r.itemId)?.name),btn('Hlášení · '+e(queue[r.status]),()=>{caseId=r.id;go('reports')}))),
  ...working.map(d=>row(e(d.item.name),btn(e(statuses[d.status]),()=>{selectedDraft=d.id;go('drafts')})))]

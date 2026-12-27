@@ -31,6 +31,24 @@ async function open(t,server){
   await page.getByRole('heading',{name:'Přehled oblasti'}).waitFor()
   return {page,account}
 }
+test('owner can schedule a time-bound review and see progress from the assignee',browserOnly,async t=>{
+  const server=await setup(t)
+  const worker=await server.staff('test_editor','editor','A')
+  const {page}=await open(t,server)
+  await press(page,'Úkoly')
+  await page.getByLabel('Položka úkolu').selectOption('R')
+  await page.getByLabel('Pověřený správce').selectOption('test_editor')
+  await page.getByLabel('Termín (UTC)').fill(end)
+  await page.getByLabel('Zadání').fill('TEST kontrola')
+  await press(page,'Vytvořit úkol')
+  await page.getByText('TEST kontrola',{exact:true}).waitFor()
+  const [task]=(await worker.call('/state')).tasks
+  await worker.call('/tasks/'+task.id,{revision:1,status:'waiting'})
+  await press(page,'↻ Obnovit')
+  await page.locator('.badge').filter({hasText:'Čeká na zdroj'}).waitFor()
+  await press(page,'Uzavřít úkol')
+  await page.locator('.badge').filter({hasText:'Uzavřeno'}).waitFor()
+})
 test('CSV intake is previewed locally and checked against independent approval before a private draft',browserOnly,async t=>{
   const dir=mkdtempSync(join(tmpdir(),'rf-editor-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))

@@ -20,6 +20,7 @@ export function administration(db,who,method,path,b,test) {
   const validReason=()=>check(text(b.reason,500),422,'Doplňte důvod')
   const requireRole=roles=>check(roles.includes(role),403)
   const post=method==='POST'
+  const taskScope=task=>owner||(task.assignee===username&&inScope(map.get(task.itemId)?.data))
   const ok={ok:true}
   if(path==='/export'&&post)return exportText(db,who,map,b)
   if(path==='/state'&&method==='GET') {
@@ -27,6 +28,7 @@ export function administration(db,who,method,path,b,test) {
     const restricted=role==='moderator'
     return {
       version:version(db),
+      tasks:rows(db,'SELECT data FROM tasks ORDER BY rowid DESC').filter(taskScope),
       items:entries.filter(r=>!r.archived).map(r=>restricted?visible(r.data,map):r.data),
       archived:restricted?[]:entries.filter(r=>r.archived).map(r=>r.data),
       drafts:restricted?[]:rows(db,'SELECT data FROM drafts ORDER BY rowid DESC').filter(d=>inScope(d.item)),
@@ -35,6 +37,43 @@ export function administration(db,who,method,path,b,test) {
       audit:owner?db.all('SELECT * FROM events ORDER BY id DESC'):[],
       users:owner?db.all("SELECT username,role,areaId,expiresAt FROM accounts LEFT JOIN role_limits USING(username) WHERE role!='user'"):[]
     }
+  }
+  const work=path.match(/^\/tasks(?:\/([a-f0-9-]+))?$/)
+  if(post&&work){
+    const taskId=work[1]||randomUUID()
+    const old=work[1]&&db.one('SELECT data FROM tasks WHERE id=?',taskId)
+    if(work[1])check(old,404)
+    const previous=old&&JSON.parse(old.data)
+    if(previous){
+      check(taskScope(previous),403)
+      check(b.revision===previous.revision,409)
+      check(['open','waiting','done','closed'].includes(b.status))
+      if(!owner)check(previous.status!=='closed'&&b.status!=='closed'&&
+        Object.keys(b).every(k=>k==='revision'||k==='status'),403)
+    }else check(owner,403)
+    const {itemId,field,priority}=previous||b
+    const target=map.get(itemId)
+    check(target&&(!target.archived||previous&&owner&&b.status==='closed'),409)
+    check(['restrictions','source','photos','access','protection','grade','rights','description'].includes(field))
+    check(['urgent','normal'].includes(priority))
+    const assignee=b.assignee??previous?.assignee
+    const due=b.due??previous?.due
+    if(owner)validReason()
+    if(!previous||b.due!==undefined&&due!==previous.due){
+      try{check(instant(due)>Date.now())}catch{check(false,422,'Zvolte budoucí termín v UTC.')}
+    }
+    check(typeof assignee==='string',422)
+    if(assignee&&b.status!=='closed'){
+      const user=db.one('SELECT role,areaId FROM accounts WHERE username=?',assignee)
+      check(user&&activeRole(db,assignee)&&(user.role==='owner'||
+        ['editor','reviewer','publisher','moderator'].includes(user.role)&&user.areaId===area(target.data,map)),403)
+    }
+    const status=previous?b.status:'open'
+    const task={id:taskId,itemId,field,priority,due,status,assignee,
+      reason:b.reason??previous.reason,revision:(previous?.revision??0)+1}
+    db.run('INSERT OR REPLACE INTO tasks VALUES(?,?)',taskId,JSON.stringify(task))
+    audit('task:'+status,taskId,[itemId,field,assignee,due,task.reason].join(' · '))
+    return {...ok,taskId}
   }
   if(path==='/roles'&&post) {
     check(owner&&username!==b.username,403)
@@ -50,6 +89,13 @@ export function administration(db,who,method,path,b,test) {
     db.run('UPDATE accounts SET role=?,areaId=?,otpHash=NULL,otpUntil=NULL WHERE username=?',
       b.role,b.role==='disabled'?null:b.areaId,b.username)
     db.run('DELETE FROM sessions WHERE username=?',b.username)
+    for(const task of rows(db,'SELECT data FROM tasks')){
+      if(task.status==='closed'||task.assignee!==b.username)continue
+      task.assignee=''
+      task.revision++
+      db.run('UPDATE tasks SET data=? WHERE id=?',JSON.stringify(task),task.id)
+      audit('task:unassigned',task.id,b.username)
+    }
     db.run('DELETE FROM role_limits WHERE username=?',b.username)
     if(b.expiresAt)db.run('INSERT INTO role_limits VALUES(?,?)',b.username,b.expiresAt)
     audit('role:'+b.role,b.username,[b.reason,b.areaId,b.expiresAt].filter(Boolean).join(' · '))

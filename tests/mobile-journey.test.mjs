@@ -1,13 +1,13 @@
 // Standalone browser test. Run with Node 24, Playwright and local Chrome.
 // Set ROCKFIELD_SHOTS=1 to keep clean-state screenshots under .local/screens/.
-const assert = require('node:assert/strict')
-const { once } = require('node:events')
-const { mkdir } = require('node:fs/promises')
-const { join } = require('node:path')
-const { test } = require('node:test')
-const { chromium } = require('playwright')
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdir } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { createRequire } from 'node:module'
 
-const screens = join(__dirname, '..', '.local', 'screens')
+const screens = join(import.meta.dirname, '..', '.local', 'screens')
 const button = (context, name) => context.getByRole('button', { name, exact: typeof name === 'string' })
 const tab = (page, name) => button(page.getByRole('navigation'), name).click()
 
@@ -101,14 +101,15 @@ async function journey(browser, url, width, height) {
   }
 }
 
-test('Public mobile entry with an empty catalogue and no account', async t => {
+test('Public mobile entry with an empty catalogue and no account', {skip:!process.env.RF_PLAYWRIGHT}, async t => {
+  const { chromium } = createRequire(import.meta.url)(resolve(process.env.RF_PLAYWRIGHT))
   const {createServer} = await import('../server/main.mjs')
   const server = createServer({dbPath:':memory:'})
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
   const url = 'http://127.0.0.1:' + server.address().port + '/'
-  const browser = await chromium.launch({channel:'chrome', args:['--disable-background-networking']})
+  const browser = await chromium.launch({executablePath:process.env.RF_CHROME, args:['--disable-background-networking']})
   t.after(() => browser.close())
   for (const [width, height] of [[390,844],[320,640]]) {
     await t.test(width + ' × ' + height, () => journey(browser, url, width, height))

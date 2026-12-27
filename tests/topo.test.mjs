@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
 import { availablePhotos, verifiedLines, viewport } from '../mobile/topo.mjs'
 
 // Pouze interní testovací data, nesmějí být součástí APK ani veřejného katalogu.
@@ -73,10 +74,10 @@ test('Výřez nelze odtáhnout mimo obrázek a návrat na celek vynuluje posun',
 
 // Volitelné ověření skutečného dialogu s lokální instalací Playwright a Chrome.
 test('Topo pro telefon – výběr, posun, vrstvy, výměna snímku a zavření', {
-  skip: !process.env.ROCKFIELD_TOPO_BROWSER
+  skip: !process.env.RF_PLAYWRIGHT
 }, async t => {
-  const { chromium } = createRequire(import.meta.url)('playwright')
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const { chromium } = createRequire(import.meta.url)(resolve(process.env.RF_PLAYWRIGHT))
+  const browser = await chromium.launch({ executablePath: process.env.RF_CHROME, headless: true })
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   page.setDefaultTimeout(3000)

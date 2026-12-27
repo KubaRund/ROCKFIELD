@@ -1,9 +1,10 @@
 // Internal automated fixtures. No seeded catalogue, coordinates or media in APK.
-const {chromium} = require('playwright')
-const {createHash} = require('node:crypto')
-const assert = require('node:assert/strict')
-const test = require('node:test')
-const {createServer} = require('../server/main.mjs')
+import {createHash} from 'node:crypto'
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {createServer} from '../server/main.mjs'
+import {createRequire} from 'node:module'
+import {resolve} from 'node:path'
 
 const rights={online:true,offline:true,print:true,share:false}
 const checkedAt='2020-02-19T00:00:00Z'
@@ -30,11 +31,12 @@ function envelope(version, rows) {
   return {manifest,sync}
 }
 
-test('mobile entry · internal API fixtures only',async t=>{
+test('mobile entry · internal API fixtures only',{skip:!process.env.RF_PLAYWRIGHT},async t=>{
+  const {chromium}=createRequire(import.meta.url)(resolve(process.env.RF_PLAYWRIGHT))
   const server=createServer({dbPath:':memory:'})
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(()=>server.close())
-  const browser=await chromium.launch({channel:process.env.CHROME_CHANNEL||'chrome',headless:true})
+  const browser=await chromium.launch({executablePath:process.env.RF_CHROME,headless:true})
   t.after(()=>browser.close())
   const scenario=(name,run)=>t.test(name,async sub=>{
     const p=await browser.newPage({viewport:{width:390,height:844},hasTouch:true})

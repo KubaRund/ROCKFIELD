@@ -92,7 +92,7 @@ export function permitted(snapshot,staging=false){
   const items=snapshot.items.filter(x=>keep.has(x.id)).map(x=>{
     const row={...x}
     if(!live.has(x.id)){
-      for(const field of ['lat','lon','access','approach','descent','protection','description','length'])delete row[field]
+      for(const field of ['lat','lon','access','approach','descent','protection','description','length','attributes'])delete row[field]
       delete packs[x.id]
       row.photos=[]
       row.restrictions=(x.restrictions||[]).map(r=>({...r,verified:false}))
@@ -186,6 +186,63 @@ export async function verifyOffline(snapshot,pkg){
     if(!r.rights?.offline||!unexpired(r)||!r.expiresAt||JSON.stringify(r)!==JSON.stringify(row))fail()
   }
 }
+// A regional edition is a verified view over the same offline records. Keep
+// one copy of each file, with an independent manifest for the selected area.
+function projectRegion(snapshot,region){
+  const ids=new Set(),rows=permitted(snapshot).items
+  for(const kind of ['area','sector','rock','route']){
+    for(const row of rows)if(row.kind===kind&&
+      (kind==='area'?region.areaIds.includes(row.id):ids.has(row.parentId)))ids.add(row.id)
+  }
+  return rows.filter(x=>ids.has(x.id)).map(x=>({...x,photos:!region.withMedia?[]:
+    x.photos.map(p=>region.withTopo?p:{...p,lines:[]})}))
+}
+export function regionalView(snapshot){
+  if(snapshot.online||!snapshot.region)return snapshot
+  const r=snapshot.region
+  const items=snapshot.version===r.version&&Array.isArray(r.areaIds)?projectRegion(snapshot,r):[]
+  return {...snapshot,items}
+}
+export async function verifyRegion(snapshot,r,pkg){
+  const fail=()=>{throw Error('Výběr nelze ověřit. Aktualizujte katalog a vyberte nové vydání.')}
+  if(snapshot.withdrawn||!r||!pkg?.manifest||!pkg.sync||!Array.isArray(r.areaIds)||
+     !r.areaIds.length||r.version!==snapshot.version||pkg.manifest.targetHash!==r.hash||
+     typeof r.withMedia!=='boolean'||typeof r.withTopo!=='boolean'||r.withTopo&&!r.withMedia||
+     !/^[a-f0-9-]{36}$/.test(r.id)||!Number.isSafeInteger(r.count)||r.count<=0)fail()
+  const items=projectRegion(snapshot,r)
+  if(r.count!==items.length||new Set(r.areaIds).size!==r.areaIds.length||
+     items.filter(x=>x.kind==='area').length!==r.areaIds.length)fail()
+  await verifyOffline({...snapshot,items},pkg)
+  return items
+}
+function clearRegion(target){
+  if(!target.region)return
+  const affected=new Set(target.region.owned||[])
+  target.queue=(target.queue||[]).filter(([id])=>!affected.has(id))
+  for(const id of affected)delete target.packs[id]
+  for(const row of target.items)if(affected.has(row.id))for(const p of row.photos||[])delete p.src
+  delete target.region
+}
+async function installRegion(descriptor){
+  if(active||!guide.online||guide.withdrawn||guide.version!==descriptor.version||
+      !/^[a-f0-9-]{36}$/.test(descriptor.id))throw Error('Nejdřív obnovte katalog.')
+  const before=guide
+  const pkg=await request('/packages/'+descriptor.id)
+  const items=await verifyRegion(before,descriptor,pkg)
+  if(guide!==before||active||!guide.online)throw Error('Katalog se změnil.')
+  const next=structuredClone(guide)
+  clearRegion(next)
+  const selected=items.filter(x=>x.kind==='rock'&&x.photos.length&&!Object.hasOwn(next.packs,x.id))
+  const {id,areaIds,version,hash,withMedia,withTopo,count}=descriptor
+  next.region={id,areaIds,version,hash,withMedia,withTopo,count,owned:selected.map(r=>r.id)}
+  next.queue=selected.map(r=>[r.id,r.revision])
+  next.paused=false
+  await disk(next)
+  if(guide!==before)throw Error('Katalog se změnil. Zopakujte výběr.')
+  guide=next
+  paused=false
+  await transfer(selected.map(r=>r.id),false)
+}
 let refreshing
 export function refreshGuide(){
   if(!refreshing)refreshing=refresh().finally(()=>{refreshing=null})
@@ -228,6 +285,18 @@ async function refresh(){
         }
         if(row.photos.filter(permittedPhoto).every(p=>p.src))next.packs[row.id]=guide.packs[row.id]
       }
+    }
+    if(guide.region&&!next.withdrawn){
+      next.region=guide.region
+      let eligible=false
+      if(next.version===next.region.version){
+        try{
+          const listing=await request('/packages')
+          eligible=listing.version===next.version&&listing.packages.some(r=>
+            r.id===next.region.id&&r.hash===next.region.hash&&r.version===next.version)
+        }catch{ /* A stale regional selection must not start new downloads. */ }
+      }
+      if(!eligible)clearRegion(next)
     }
   }catch(e){
     if(received){
@@ -362,6 +431,33 @@ export function offlineView(container,snapshot,selectedIds,onChange){
     return node('label',input,label)
   }
   const local=permitted(snapshot)
+  const regional=card(node('h3','Vydání podle oblastí'))
+  if(snapshot.region){
+    const r=snapshot.region
+    const names=local.items.filter(x=>x.kind==='area'&&r.areaIds.includes(x.id)).map(x=>x.name)
+    regional.append(node('p',names.join(' · ')+' · v'+r.version+' · '+r.count+' položek'),
+      node('small',r.withTopo?'Text, snímky a topo':r.withMedia?'Text a snímky':'Pouze text'),
+      button('Odebrat výběr oblastí',async()=>{
+        if(active)throw Error('Pozastavte přenos a vyčkejte.')
+        clearRegion(guide)
+        await disk(guide)
+        onChange()
+      }))
+  }
+  if(snapshot.online&&!snapshot.withdrawn){
+    const available=node('div')
+    regional.append(button('Najít vydání oblastí',async()=>{
+      const listing=await request('/packages')
+      if(guide.version!==listing.version||!guide.online)throw Error('Aktualizujte katalog.')
+      available.replaceChildren(...listing.packages.map(r=>card(
+        node('p',r.name+' · '+r.count+' položek'),
+        node('small',(r.withTopo?'Text, snímky a topo':r.withMedia?'Text a snímky':'Pouze text')+
+          ' · '+Math.ceil((r.bytes+r.mediaBytes)/1024)+' kB'),
+        button('Použít pro offline',async()=>{await installRegion(r);onChange()}))))
+      if(!listing.packages.length)available.append(node('p','Pro aktuální verzi nejsou vydané oblasti.'))
+    }),available)
+  }
+  regional.append(node('small','Výběr omezuje zobrazení bez sítě. Nahradí předchozí oblast, její nové přílohy a čekající frontu. Společný text a vlastní stažené soubory zůstávají oddělené.'))
   const rocks=local.items.filter(x=>x.kind==='rock')
   const ids=new Set(local.items.filter(x=>x.kind==='route'&&selectedIds.includes(x.id)).map(x=>x.parentId))
   const selection=rocks.filter(x=>ids.has(x.id)||selectedIds.includes(x.id))
@@ -406,7 +502,7 @@ export function offlineView(container,snapshot,selectedIds,onChange){
       node('p','Balíčky '+mb(stored(local))+' z '+opts.limit+' MB'),
       node('small',paused?'Stahování je pozastavené. Pro další přenos stiskněte Pokračovat.':''),test,
     button('Aktualizovat',async()=>{await autoDownload(await refreshGuide());onChange()})),
-    card(node('h3','Výběr ze seznamu'),node('p',selection.length+' skal · navíc '+mb(size)),
+    regional,card(node('h3','Výběr ze seznamu'),node('p',selection.length+' skal · navíc '+mb(size)),
       node('small','Text se obnovuje s katalogem. Balíčky zahrnují dostupné snímky a ověřené linie. Mapové dlaždice se do balíčků neukládají. Nový výběr nahradí čekající frontu.'),
       ...selection.map(r=>node('small',r.name+' · '+r.photos.length+' snímků · '+r.photos.flatMap(p=>p.lines||[]).length+' linií')),
       node('small','Čeká na stažení · '+pending(local).length),

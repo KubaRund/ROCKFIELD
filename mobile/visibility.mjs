@@ -36,7 +36,7 @@ export function visibleGuide(guide, now = Date.now()) {
     if (stale.has(record.id)) {
       const copy = {...record, stale:true, photos:[], rights:{...record.rights, print:false, share:false},
         restrictions:record.restrictions?.map(rule=>({...rule,verified:false}))}
-      for (const key of ['lat','lon','access','approach','descent','protection','description','length']) delete copy[key]
+      for (const key of ['lat','lon','access','approach','descent','protection','description','length','attributes']) delete copy[key]
       return copy
     }
     if (record.kind === 'rock' && ['exact', 'approximate'].includes(record.visibility) &&

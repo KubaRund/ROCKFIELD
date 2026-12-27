@@ -131,6 +131,31 @@ test('mobile entry · internal API fixtures only',{skip:!process.env.RF_PLAYWRIG
     assert.match(text,/Výchozí místo/)
   })
 
+  await scenario('restriction overview respects the filtered chain and never treats missing data as permission',async({p,button,rows,publish,refresh})=>{
+    rows[0].restrictions=[{text:'TEST přístup',source:'TEST zdroj',verified:true,conflict:false,
+      from:checkedAt,until:expiresAt,checkedAt,reviewAt:expiresAt}]
+    publish(rows[0])
+    await refresh()
+    await button('Skály').click()
+    const dialog=p.getByRole('dialog')
+    await button('Přehled omezení').click()
+    const overview=await dialog.innerText()
+    assert.match(overview,/TEST přístup/)
+    assert.match(overview,/TEST zdroj/)
+    assert.match(overview,/Doložené omezení/)
+    assert.match(overview,/rozpor/)
+    assert.match(overview,/Neověřeno/)
+    await button('Zavřít',dialog).click()
+    await button('Filtry').click()
+    await button('TEST 6').click()
+    await button(/Zobrazit · 1/).click()
+    await button('Přehled omezení').click()
+    assert.doesNotMatch(await dialog.innerText(),/TEST: omezení/)
+    await p.evaluate(()=>window.dispatchEvent(new Event('offline')))
+    await button('Přehled omezení').click()
+    assert.doesNotMatch(await dialog.innerText(),/Doložené omezení/)
+  })
+
   await scenario('comparison hides disputed protection but keeps current values',async({p,button})=>{
     await button('Skály').click()
     await button('Porovnat').click()

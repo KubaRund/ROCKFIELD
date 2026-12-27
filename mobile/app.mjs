@@ -2,7 +2,7 @@ import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,catalog
 import {routes,gradeKey,notice} from './guide.mjs'
 import {mapView,openLayer} from './map.mjs'
 import {studio} from './studio.mjs'
-import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect} from './offline.mjs'
+import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect,regionalView} from './offline.mjs'
 import {availablePhotos,openTopo} from './topo.mjs'
 import {visibleGuide,isCurrent} from './visibility.mjs'
 import {printPage,getBase} from './transport.mjs'
@@ -136,6 +136,29 @@ function compare(){
     ['Jištění',r=>field(r,x=>x.protection)],['Skála',r=>find(r.parentId)?.name],['Zdroj',r=>r.source]
   ].map(([label,fn])=>box('compare',fine(label),...pair.map(r=>box('',fn(r)??'Bez údaje')))))
 }
+function restrictionRow(item,current){
+  const names={area:'Oblast',sector:'Sektor',rock:'Skála',route:'Cesta'}
+  const instant=value=>Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('cs-CZ',{timeZoneName:'short'}):'Bez údaje'
+  return box('rule',el('b',{},names[item.kind]+' · '+item.name),
+    item.restrictions?.length?item.restrictions.map(rule=>{
+      const n=notice(rule,current)
+      return box('stack',el('strong',{},n.status,rule.conflict&&' · rozpor'),el('p',{},n.text),
+        fine(n.source||'Zdroj neuveden'),fine('Od ',instant(n.from),' do ',instant(n.until)),
+        fine('Kontrola ',instant(n.checkedAt),' · další kontrola ',instant(n.reviewAt)))
+    }):fine('Neověřeno'))
+}
+function restrictionOverview(){
+  const entries=new Map()
+  for(const r of filtered()){
+    const rock=find(r.parentId),sector=find(rock.parentId)
+    const chain=[find(sector.parentId),sector,rock,r]
+    for(const [index,item] of chain.entries()){
+      if(!entries.has(item.id))entries.set(item.id,restrictionRow(item,isCurrent(chain.slice(0,index+1),guide.online)))
+    }
+  }
+  popup('Přehled omezení',warning(),fine('Pouze aktuální výběr cest. Chybějící údaje nepotvrzují volný přístup.'),
+    entries.size?[...entries.values()]:fine('Žádné cesty v tomto výběru.'))
+}
 function list(inMap=false){
   const results=filtered()
   const rocks=byKind('rock').filter(k=>results.some(r=>r.parentId===k.id))
@@ -144,6 +167,7 @@ function list(inMap=false){
       filters.scope=a.id===filters.scope?null:a.id;delete filters.rocks;render()
     },a.id===filters.scope?'primary':''))),
     group(['Seznam','Fotografie','Porovnat'],mode,i=>{mode=i;render()}),chips(),
+    btn([icon('warn'),'Přehled omezení'],restrictionOverview,'chip'),
     mode===2&&compare(),row(fine('CESTY · '+results.length),btn(choosing?'Dokončit výběr':'Vybrat ✓',()=>{choosing=!choosing;render()})),
     selected.length>0&&card(row('Výběr · '+selected.length,btn('Zrušit',()=>{selected=[];render()})),
       box('chips',selected.map(id=>btn((find(id)?.name||'Nedostupné')+' ×',()=>{selected=selected.filter(x=>x!==id);render()}))),
@@ -188,11 +212,7 @@ function detail(r){
   const current=isCurrent(chain,guide.online)
   const info=(key,value,record)=>el('details',{},el('summary',{},key),el('p',{},value??'Bez údaje'),
     record&&fine('Zdroj · ',record.source,' · změna ',day(record.changedAt),' · kontrola ',day(record.checkedAt)))
-  const rules=chain.map((i,index)=>box('rule',el('b',{},['Oblast','Sektor','Skála','Cesta'][index]+' · '+i.name),
-    i.restrictions?.length?i.restrictions.map(item=>{
-      const n=notice(item,current)
-      return box('',n.status,item.conflict&&' · rozpor',el('p',{},n.text),fine(n.source,' · ',day(n.from),' – ',day(n.until),' · kontrola ',day(n.checkedAt)))
-    }):fine('Neověřeno')))
+  const rules=chain.map((item,index)=>restrictionRow(item,isCurrent(chain.slice(0,index+1),guide.online)))
   const printable=chain.every(i=>i.rights?.print===true)
   const caution=el('details',{className:'caution',open:chain.some(it=>it.restrictions?.length)},
     el('summary',{},warning()),rules)
@@ -285,7 +305,7 @@ function renderPage(){
   if(tab===2){
     const container=box('offline')
     main.append(container)
-    offlineView(container,guide,selected.length?selected:filtered().map(r=>r.id),()=>{guide=visibleGuide(loadGuide());render()})
+    offlineView(container,guide,selected.length?selected:filtered().map(r=>r.id),()=>{guide=visibleGuide(regionalView(loadGuide()));render()})
   }
   if(tab===3)main.append(personal.diary())
   if(tab===4)main.append(personal.trip())
@@ -297,8 +317,8 @@ async function refreshNow() {
 let updating=false
 let expiryTimer
 function updateGuide(raw,force=false){
-  const next=visibleGuide(raw)
-  const changed=guide.withdrawn!==next.withdrawn||guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
+  const next=visibleGuide(regionalView(raw))
+  const changed=guide.region?.id!==next.region?.id||guide.withdrawn!==next.withdrawn||guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
     next.items.some((x,i)=>{
       const old=guide.items[i]
       return x.id!==old.id||x.revision!==old.revision||x.stale!==old.stale||

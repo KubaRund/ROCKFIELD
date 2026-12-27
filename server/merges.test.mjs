@@ -268,3 +268,37 @@ test('real administration to phone: two owners, original deep link, offline link
   assert.equal(await primary.count(),0)
   assert.deepEqual(errors,[])
 })
+
+test('a disconnect while an unchanged-version revocation arrives must not retain the old link on disk',
+  {skip:!process.env.RF_PLAYWRIGHT},async t=>{
+  const {base,propose,decide,permit,proof}=await start(t)
+  const row=await propose()
+  permit([proof(row)])
+  await decide(row)
+  const {chromium}=createRequire(import.meta.url)(process.env.RF_PLAYWRIGHT)
+  const browser=await chromium.launch({executablePath:process.env.RF_CHROME})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:360,height:800}})
+  page.setDefaultTimeout(7500)
+  await page.goto(base+'/#route=d')
+  const link=page.getByRole('button',{name:'Hlavní záznam · T-C'})
+  await link.waitFor()
+  permit([])
+  await page.route('**/api/v1/sync?*',async route=>{
+    const response=await route.fetch()
+    await page.evaluate(()=>dispatchEvent(new Event('offline')))
+    await route.fulfill({response})
+  },{times:1})
+  const status=await page.evaluate(async()=>{
+    const {refreshGuide}=await import('./offline.mjs')
+    dispatchEvent(new Event('online'))
+    const copy=await refreshGuide()
+    return {online:copy.online,links:copy.merges?.length||0}
+  })
+  assert.deepEqual(status,{online:false,links:0})
+  await link.waitFor({state:'detached'})
+  await page.route('**/api/v1/sync?*',r=>r.abort())
+  await page.reload()
+  await page.getByRole('heading',{name:'T-D',exact:true}).waitFor()
+  assert.equal(await link.count(),0)
+})

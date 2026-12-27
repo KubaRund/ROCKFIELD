@@ -360,9 +360,17 @@ async function refresh(){
     }
     if(generation!==disconnections){
       // Apply verified withdrawals but never restore online-only fields after a disconnect.
-      if(!next.withdrawn&&next.version===guide.version)return guide
-      if(next.region)clearRegion(next)
-      next=permitted(next)
+      if(!next.withdrawn&&next.version===guide.version){
+        // A link may be withdrawn without a catalogue change. Preserve the
+        // disconnected copy and its regional scope, discard superseded links.
+        if(!guide.integrity?.merges||guide.integrity.merges.hash===next.integrity?.merges?.hash)return guide
+        next={...guide,integrity:{...guide.integrity}}
+        delete next.integrity.merges
+        delete next.merges
+      }else{
+        if(next.region)clearRegion(next)
+        next=permitted(next)
+      }
     }
   }catch(e){
     if(received){

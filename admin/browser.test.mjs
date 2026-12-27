@@ -59,6 +59,8 @@ test('editor and independent reviewer publish from empty guide and withdraw agai
   assert.equal((await guide()).items[0].name,'Test <A & B>')
   assert.equal(await review.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
   await button(review,'Katalog').click()
+  await review.getByLabel('Oblast',{exact:true}).selectOption({index:1})
+  await button(review,'Test <A & B>').waitFor()
   await button(review,'Archivovat').click()
   await review.getByRole('heading',{name:'Přehled oblasti'}).waitFor()
   assert.equal((await guide()).items.length,0)

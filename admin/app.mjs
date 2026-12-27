@@ -1,5 +1,5 @@
 import {client,actions} from './api.mjs'
-import {esc as e,changed,validate,locatePoint,editLine,compare,selectRows,readCSV,branch,matches,numeric} from './form.mjs'
+import {esc as e,changed,validate,fromHistory,reviewImage,locatePoint,editLine,compare,selectRows,readCSV,branch,matches,numeric} from './form.mjs'
 
 const $=q=>document.querySelector(q)
 const shell=$('#shell')
@@ -69,7 +69,7 @@ function login(){
 }
 async function reload(){
  const next=await api('/state')
- state=next
+ state=next;if(area&&!item(area))area=""
  if(!dirty)replace(item(record?.id)||scoped()[0])
  render()
 }
@@ -187,7 +187,7 @@ function catalog(){
    (active.includes(i)||active.some(a=>branch(scoped(),i.id).includes(a))?
     (active.includes(i)?btn(e(i.name)+' '+e(i.grade||''),()=>go(page,i),i.kind+(record?.id===i.id?' on':'')):'<small>'+e(i.name)+'</small>')+tree(i.id):'')).join('')
  const left=panel('Strom oblasti',(q?btn('Zrušit hledání',()=>{q='';render()}):'')+
- '<div class="tree">'+(tree(area||null)||empty('Nenalezeno.'))+'</div>'+
+ '<div class="tree">'+(tree(null)||empty('Nenalezeno.'))+'</div>'+
  (editor()?'<details><summary>Archiv ('+state.archived.length+')</summary>'+state.archived.map(i=>btn(e(i.name)+' · Obnovit',()=>go('catalog',i))).join('')+'</details>':''))
  const i=record
  if(!i)return '<div class="cols">'+left+panel('',empty('Vyberte položku ve stromu nebo ji nejprve založte v katalogu.'))+'</div>'
@@ -287,10 +287,10 @@ function drafts(){
    await send(base+'/'+k,reason?{reason}:{})
  },k==='delete'||k==='return'?'danger':'primary')).join('')
  const restore=()=>{
-   const draft=structuredClone(d.item)
-   draft.revision=current?.revision??draft.revision
+   const archived=state.archived.find(i=>i.id===d.item.id)
+   const old=d.status==='published'||archived||current&&current.revision!==d.item.revision
+   const draft=old?fromHistory(d.item,current?.revision??archived?.revision??d.item.revision,current?.photos):structuredClone(d.item)
    draft.verified=false
-   if(current&&draft.parentId!==current.parentId)draft.photos=[]
    go('catalog',draft)
  }
  return `<div class="triple">${panel('Verze',nav)}${panel(e(d.item.name),`
@@ -299,7 +299,7 @@ function drafts(){
  ${current&&current.revision!==d.item.revision&&d.status!=='published'?note('Mezitím se změnila vydaná verze. Porovnejte změny a připravte nový návrh.'):''}
  ${differences(d.before,d.item,current)}
  <div class="tools save">${controls}${editor()?btn('Nový návrh z verze',restore):''}</div></div>`)}
- ${panel('Kontrola obsahu',preview(d.item))}</div>`
+ ${panel('Kontrola obsahu',preview(d.item)+(d.item.photos||[]).map(reviewImage).join(''))}</div>`
 }
 function reports(){
  const data=state.reports.filter(r=>(!area||scoped().some(i=>i.id===r.itemId))&&(!status||status===r.status))

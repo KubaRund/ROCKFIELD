@@ -5,6 +5,7 @@ import {digest,verify,staffScope,activeRole} from './auth.mjs'
 import {instant} from '../data-quality/time.mjs'
 import {area,records,visible,validate,validId,version,recordChanges} from './catalog.mjs'
 import {exportText,selection} from './review.mjs'
+import {setFieldAccess,checkFieldParticipants} from './field-access.mjs'
 import {restore,reproof} from './restore.mjs'
 import {changeDefinition,delegateDefinitions,definitionState,availableDefinitions} from './definitions.mjs'
 import {previewConversion,consumeConversion} from './conversion.mjs'
@@ -26,6 +27,7 @@ export function administration(db,who,method,path,b,test) {
   const post=method==='POST'
   const taskScope=task=>owner||(task.assignee===username&&inScope(map.get(task.itemId)?.data))
   const ok={ok:true}
+  if(post&&path==='/field-access')return setFieldAccess(db,who,b)
   if(post&&(path==='/restore/preview'||path==='/restore')){
     requireRole(canEdit)
     return restore(db,who,map,inScope,b,path==='/restore/preview')
@@ -196,6 +198,7 @@ export function administration(db,who,method,path,b,test) {
       }else{
         validate(d.item,map,test)
         const chosen=selection(d,b.fields)
+        checkFieldParticipants(db,map,d,chosen.entry,username)
         validate(chosen.entry,map,test)
         d.approvedFields=chosen.fields
         d.status='approved'
@@ -209,6 +212,7 @@ export function administration(db,who,method,path,b,test) {
         (reviewer.role==='owner'||reviewer.areaId===area(d.item,map)),403)
       validate(d.item,map,test)
       const {fields,entry}=selection(d,b.fields,true)
+      checkFieldParticipants(db,map,d,entry,d.reviewer)
       validate(entry,map,test)
       d.publishedFields=fields
       const changed=[d.item.id]

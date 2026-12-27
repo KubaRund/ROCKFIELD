@@ -75,9 +75,25 @@ test('topo edits invalidate verification and retain independent undo state',()=>
  assert.deepEqual(altered.points[1],[.1,.2])
  assert.throws(()=>form.editLine(original,0,[-1,0]))
 })
+test('restoration of an old version does not grant withdrawn rights or reuse its photo proof',()=>{
+ const old={...rock,verified:true,proof:'historical',checkedAt:'2026-01-01',rights:{online:true},photos:[{source:'old'}]}
+ const next=form.fromHistory(old,7)
+ assert.deepEqual(next.rights,{online:false,offline:false,print:false,share:false})
+ assert.equal(next.revision,7)
+ assert.equal(next.verified,false)
+ assert.equal(next.photos.length,0)
+ assert.equal(next.proof,'')
+ assert.equal(old.photos.length,1)
+})
 test('visual changes identify only the field that changed including null removal',()=>{
  assert.deepEqual(form.changed(route,{...route,grade:null}),['grade'])
  assert.deepEqual(form.changed(route,structuredClone(route)),[])
+})
+test('review compares the attached image and draft lines without loading arbitrary URLs',()=>{
+ const photo={alt:'<title>',src:'data:image/png;base64,AA==',lines:[{routeId:'x',points:[[0,.1],[1,.8]],verified:false}]}
+ assert.match(form.reviewImage(photo),/points="0,100 1000,800"/)
+ assert.doesNotMatch(form.reviewImage(photo),/<title>/)
+ assert.doesNotMatch(form.reviewImage({...photo,src:'https://example.invalid'}),/<img/)
 })
 test('unsafe text in catalogue does not become markup',()=>{
  assert.equal(form.esc('<"A&B">'), '&lt;&quot;A&amp;B&quot;&gt;')

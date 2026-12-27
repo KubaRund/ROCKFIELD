@@ -14,6 +14,19 @@ export function branch(items,id) {
 }
 
 export const numeric = ['lat','lon','height','width','length','inclination','order']
+// Only reinstate facts. Media and proof belong to a particular revision.
+export function fromHistory(item,revision,currentPhotos){
+  const next=structuredClone(item)
+  next.revision=revision
+  next.verified=false
+  next.checkedAt=null
+  next.proof=''
+  next.rights={online:false,offline:false,print:false,share:false}
+  if(next.kind==='rock')next.photos=structuredClone(currentPhotos||[])
+  if(next.restrictions)for(const r of next.restrictions)r.verified=false
+  return next
+}
+
 export function validate(item) {
   if(!/^[A-Za-z0-9_-]+$/.test(item.id)||!item.name?.trim()||!item.source?.trim()) throw Error('Doplňte platné ID, název a původ.')
   if(item.kind!=='area'&&!item.parentId) throw Error('Vyberte nadřazený objekt.')
@@ -30,6 +43,18 @@ export function validate(item) {
     if(!line.routeId||line.points.length<2) throw Error('Linie vyžaduje cestu a alespoň dva body.')
   }
 }
+export function reviewImage(photo){
+  if(!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(photo.src))return ''
+  const lines=photo.lines||[]
+  const overlay=lines.map((l,n)=>{
+    const points=l.points.map(([x,y])=>x*1000+','+y*1000).join(' ')
+    const [x,y]=l.points[0]
+    return `<polyline points="${points}" fill="none" stroke="${l.verified?'#54ffdb':'#ffb835'}" stroke-width="8" stroke-dasharray="${l.verified?'none':'16 6'}"/><text x="${x*1000}" y="${y*1000}" font-size="38" stroke="white">${n+1}</text>`
+  }).join('')
+  return `<div class="frame"><div class="sheet"><img alt="${esc(photo.alt)}" src="${esc(photo.src)}"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none">${overlay}</svg></div></div>
+  ${lines.map((l,n)=>'<p>'+(n+1)+' · '+esc(l.routeId)+' · '+(l.verified?'Ověřeno':'Návrh')+'</p>').join('')}`
+}
+
 export function locatePoint({left,top,width,height},{clientX,clientY}) {
   if(!(width>0&&height>0))throw Error('Snímek není připravený.')
   return [(clientX-left)/width,(clientY-top)/height]

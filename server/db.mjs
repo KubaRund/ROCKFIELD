@@ -25,6 +25,10 @@ export function openDB(path=defaultPath()) {
       username TEXT PRIMARY KEY, role TEXT NOT NULL, areaId TEXT, salt TEXT, hash BLOB,
       otpHash BLOB, otpUntil INTEGER
     );
+    CREATE TABLE IF NOT EXISTS role_limits (
+      username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+      expiresAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       id BLOB PRIMARY KEY, username TEXT REFERENCES accounts ON DELETE CASCADE,
       idle INTEGER, expires INTEGER
@@ -39,6 +43,10 @@ export function openDB(path=defaultPath()) {
     CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS changes (version INTEGER, id TEXT, PRIMARY KEY(version,id));
     CREATE TABLE IF NOT EXISTS release (singleton INTEGER PRIMARY KEY CHECK(singleton=1),version INTEGER);
+    CREATE TABLE IF NOT EXISTS distribution (
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), paused INTEGER NOT NULL, revoked INTEGER NOT NULL
+    );
+    INSERT OR IGNORE INTO distribution VALUES(1,0,0);
     CREATE TABLE IF NOT EXISTS imports (batch TEXT PRIMARY KEY, fingerprint TEXT, ids TEXT);
     CREATE TABLE IF NOT EXISTS events (
       id INTEGER PRIMARY KEY,at TEXT,actor TEXT,action TEXT,target TEXT,reason TEXT

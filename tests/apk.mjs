@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process'
 import {verifyContents} from '../android/assets.mjs'
 
 test('signed test APK has a launcher, no background location and only client assets',()=>{
-  const apk='build/ROCKFIELD-test.apk'
+  const apk='build/ROCKFIELD-0.2.0.apk'
   assert.ok(existsSync(apk),'Build the APK before acceptance')
   const j=name=>join(process.env.JAVA_HOME,'bin',name)
   const tool=name=>join(process.env.RF_BUILD_TOOLS||join(process.env.ANDROID_HOME,'build-tools','36.0.0'),name)
@@ -22,6 +22,7 @@ test('signed test APK has a launcher, no background location and only client ass
     }
   }finally{rmSync(dir,{recursive:true,force:true})}
   const meta=run(tool('aapt'),'dump','badging',apk)
+  assert.match(meta,/versionCode='2' versionName='0\.2\.0-test'/)
   assert.match(meta,/launchable-activity: name='cz.rockfield.guide.MainActivity'/)
   assert.doesNotMatch(meta,/ACCESS_BACKGROUND_LOCATION|READ_EXTERNAL_STORAGE|INSTALL_PACKAGES|application-debuggable/)
   assert.match(run(j('java'),'-jar',tool('lib/apksigner.jar'),'verify','--verbose',apk),/Verified using v3 scheme .*true/)

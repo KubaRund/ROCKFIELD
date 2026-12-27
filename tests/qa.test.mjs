@@ -7,6 +7,7 @@ import {notice, routes, groups} from '../mobile/guide.mjs'
 import {transfer} from '../mobile/personal.mjs'
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
+import {createHash} from 'node:crypto'
 
 async function temporaryCatalogue(t) {
   const {client,staff,user,base}=await setup(t,null)
@@ -93,15 +94,16 @@ test('private journal selection excludes personal media and admin data stays sep
 
 // One transparent test pixel. This fixture never belongs in the distributable client.
 const pixel='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg=='
-const testPhoto=()=>({id:'minimal',verified:true,proof:'test-only',
+const testPhoto=()=>({id:'minimal',verified:true,proof:'test-only',source:'test',
   author:'test',license:'test',alt:'synthetic pixel',src:pixel,
   rights:{online:true,offline:true,print:false,share:false},lines:[]})
 
 test('viewing a photograph online cannot create an unrequested offline copy',()=>{
   const create=(id,kind,parentId,rest={})=>item(id,kind,parentId,{
-    demo:false,verified:true,checkedAt:new Date().toISOString(),...rest})
+    demo:false,verified:true,source:'test',checkedAt:new Date().toISOString(),...rest})
   const items=[create('A','area',null),create('S','sector','A'),
-    create('K','rock','S',{photos:[testPhoto()]})]
+    create('K','rock','S',{photos:[{...testPhoto(),bytes:pixel.length,
+      sha256:createHash('sha256').update(pixel).digest('hex')}]})]
   const saved=permitted({items,packs:{K:{size:pixel.length}}})
   assert.equal(saved.items[2].photos[0].src,pixel)
   const ordinary=permitted({items,packs:{}})

@@ -3,6 +3,7 @@ import {check} from './db.mjs'
 import {records,visible,guide,version,validate} from './catalog.mjs'
 import {checkRelease,digest} from '../data-quality/catalog.mjs'
 import {buildPackage,applyPackage} from '../data-quality/sync.mjs'
+import {reviewedMedia,attachMedia} from './media.mjs'
 
 // The registry is provisioned out of band. No HTTP handler can create a grant.
 function readGrants(path){
@@ -21,11 +22,13 @@ export function capabilities(who,registry,restricted){
   return {
     import:owner&&(!restricted||grants.some(g=>!!g.intakeSha256)),
     export:owner&&(!restricted||grants.some(g=>g.rights?.export===true)),
-    media:!restricted,packages:owner&&restricted
+    media:['owner','editor','reviewer'].includes(who.role)&&(!restricted||grants.some(g=>Array.isArray(g.media))),
+    packages:owner&&restricted
   }
 }
 export function candidate(item,map){
-  const copy=visible(item,map)
+  const {photos,...plain}=item
+  const copy=visible(plain,map)
   if(copy.rights.export===false)delete copy.rights.export
   for(const key of ['surface','inclination','width','terrain','routeType','order']){
     if(copy[key]==null)delete copy[key]
@@ -34,6 +37,7 @@ export function candidate(item,map){
 }
 function snapshot(db,registry,at,incoming=[],author=null){
   const map=records(db)
+  const grants=new Map(readGrants(registry).map(g=>[g.id+':'+g.sha256,g]))
   const proposals=new Map()
   for(const entry of incoming){
     validate(entry,map,false)
@@ -42,26 +46,53 @@ function snapshot(db,registry,at,incoming=[],author=null){
   }
   for(const entry of incoming)map.set(entry.id,{data:{...entry,revision:entry.revision+1},archived:false})
   const items=[...map.values()].filter(r=>!r.archived).map(r=>candidate(r.data,map))
-  const grants=new Map(readGrants(registry).map(g=>[g.id+':'+g.sha256,g]))
   const byId=new Map()
+  const files=new Map()
   const reviews=new Map()
   for(const entry of db.all('SELECT data FROM drafts ORDER BY rowid')){
     const d=JSON.parse(entry.data)
     if(d.status==='published')reviews.set(d.item.id,d)
   }
   for(const row of items){
-    const {intakeSha256,...grant}=grants.get(row.id+':'+digest(row))
+    const {intakeSha256,media=[],...grant}=grants.get(row.id+':'+digest(row))
     const proposal=proposals.get(row.id)
     if(proposal&&intakeSha256!==digest(proposal))throw Error('intake mismatch')
     const d=proposal?{author,item:proposal,reviewer:grant.reviewer}:reviews.get(row.id)
     if(!grant||!d||d.item.revision+1!==row.revision||grant.reviewer!==d.reviewer||
       d.author===grant.reviewer||grant.evidence!==map.get(row.id).data.proof||
       Date.parse(grant.until)<Date.parse(row.expiresAt))throw Error('insufficient coverage')
+    const raw=map.get(row.id).data
+    if(raw.photos?.length&&intakeSha256!==digest({...raw,revision:row.revision-1}))
+      throw Error('unapproved media intake')
+    if(raw.photos?.length||media.length)
+      files.set(row.id,reviewedMedia(row,raw,map,grant,media,at,!!proposal))
     byId.set(row.id,grant)
   }
   const approvals=[...byId.values()]
   checkRelease(items,approvals,{at,use:'online'})
-  return {items,approvals,byId}
+  return {items,byId,files}
+}
+export function authorizeMedia(db,who,item,registry){
+  if(!item?.photos?.length)return
+  check(['owner','editor','reviewer'].includes(who.role),403)
+  try{
+    snapshot(db,registry,new Date().toISOString(),[item],who.username)
+  }catch{check(false,403,'Příloha vyžaduje samostatné doložení fotografie, linií, soukromí a oprávnění.')}
+}
+export function redactMedia(db,state,registry){
+  // Never replay copies from archived or superseded revisions. An unpublished
+  // candidate can be inspected only while its exact grant remains current.
+  const at=new Date().toISOString()
+  let allowed
+  try{allowed=snapshot(db,registry,at).files}catch{allowed=new Map()}
+  for(const item of state.items)if(!allowed.has(item.id))delete item.photos
+  for(const item of state.archived)delete item.photos
+  for(const d of state.drafts){
+    if(d.before)delete d.before.photos
+    if(!d.item.photos?.length)continue
+    if(d.status==='published'){delete d.item.photos;continue}
+    try{snapshot(db,registry,at,[d.item],d.author)}catch{delete d.item.photos}
+  }
 }
 export function authorizeTransfer(db,who,path,b,registry){
   check(who.role==='owner',403)
@@ -95,7 +126,7 @@ export function authorizePublication(db,id,registry){
     check(false,422,'Vydání zastaveno. Prověřte externí schválení, citaci, oprávnění a platnost celé sady.')
   }
 }
-function offlinePackage(v,items,byId,at){
+function offlinePackage(v,items,byId,at,files=new Map()){
   const ids=new Set()
   for(const kind of ['area','sector','rock','route']){
     for(const row of items)if(row.kind===kind&&row.rights.offline&&
@@ -107,6 +138,14 @@ function offlinePackage(v,items,byId,at){
   const options={at,use:'offline'}
   const pkg=buildPackage(base,{version:v,items:offline},grants,options)
   applyPackage(base,pkg,grants,options)
+  if(files.size){
+    // D05 protects the text layer. Only independently checked metadata can
+    // extend it. Include the exact result in both mobile integrity checks.
+    pkg.sync.items=pkg.sync.items.map(x=>attachMedia(x,files.get(x.id),true,ids))
+    const sorted=pkg.sync.items.toSorted((a,b)=>a.id===b.id?0:a.id<b.id?-1:1)
+    pkg.manifest.syncHash=digest(pkg.sync)
+    pkg.manifest.targetHash=digest({version:v,items:sorted})
+  }
   return pkg
 }
 export function distribution(db,path,query,registry){
@@ -124,17 +163,18 @@ export function distribution(db,path,query,registry){
   if(direct){
     const row=current.items.find(x=>x.id===path.slice(7))
     check(row,404)
-    return row
+    return attachMedia(row,current.files.get(row.id),false)
   }
   const projection=guide(db,path,query)
   const allowed=new Map(current.items.map(x=>[x.id,x]))
-  const offline=offlinePackage(v,current.items,current.byId,at)
+  const offline=offlinePackage(v,current.items,current.byId,at,current.files)
   // The phone holds unchanged records already. Send only reconstruction order
   // and presence of the optional empty photos array, authenticated by syncHash.
   if(query.get('compact')==='1'){
     offline.order=offline.sync.items.map(x=>[x.id,Object.hasOwn(x,'photos')])
     delete offline.sync
   }
-  return {...projection,items:projection.items.map(x=>allowed.get(x.id)),
+  return {...projection,items:projection.items.map(x=>
+    attachMedia(allowed.get(x.id),current.files.get(x.id),query.get('lite')==='1')),
     offline}
 }

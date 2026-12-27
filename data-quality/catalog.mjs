@@ -97,13 +97,13 @@ export function checkCatalog(items, at) {
   return rows
 }
 
-function checkApproval(grant, row, time) {
+export function checkApproval(grant, row, time, checkedAt = row.checkedAt) {
   shape(grant, ['id', 'approved', 'authentic', 'source', 'locator', 'sourceVersion',
     'reviewer', 'checkedAt', 'holder', 'evidence', 'license', 'sha256', 'scope',
     'rights', 'from', 'until', 'creator', 'title', 'sourceUrl', 'changes'])
   requireValid(grant.approved === true && grant.source === row.source &&
     grant.authentic === true && text(grant.reviewer) && text(grant.locator) &&
-    instant(grant.checkedAt) <= time && instant(grant.checkedAt) >= instant(row.checkedAt) &&
+    instant(grant.checkedAt) <= time && instant(grant.checkedAt) >= instant(checkedAt) &&
     text(grant.sourceVersion) && text(grant.holder) && text(grant.evidence) &&
     ['CC0-1.0', 'CC-BY-4.0'].includes(grant.license), 'approval evidence')
   requireValid(grant.sha256 === digest(row), 'approval digest')

@@ -81,3 +81,105 @@ test('text export requires exact registry and inherited rights, reauthentication
   await a('/export',{...data,otp:writer.newOtp()},403)
   assert.equal((await get('/sync')).withdrawn,true)
 })
+
+import {crc32,deflateSync} from 'node:zlib'
+function pixel(){
+  const chunk=(tag,bytes)=>{
+    const part=Buffer.alloc(12+bytes.length)
+    part.writeUInt32BE(bytes.length)
+    part.write(tag,4)
+    bytes.copy(part,8)
+    part.writeUInt32BE(crc32(part.subarray(4,-4)),part.length-4)
+    return part
+  }
+  const header=Buffer.from('00000001000000010806000000','hex')
+  return 'data:image/png;base64,'+Buffer.concat([
+    Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
+    chunk('IDAT',deflateSync(Buffer.alloc(5))),chunk('IEND',Buffer.alloc(0))
+  ]).toString('base64')
+}
+const photo={id:'p',src:pixel(),source:grant.source,license:grant.license,author:grant.holder,
+  proof:'image-evidence',verified:true,alt:'test pixel',rights:grant.rights,
+  lines:[{routeId:'c',points:[[0.1,0.2],[0.2,0.3]],verified:true}]}
+const withImage={...sourceRows[2],revision:1,photos:[photo]}
+function imageGrant(item){
+  const media=item.photos.map(({proof,...p})=>({...grant,id:p.id,reviewer:'checker',until:future,
+    evidence:proof,sha256:digest(p),privacyChecked:true,topoApproved:true,topoAuthentic:true,
+    topoEvidence:'line-evidence',topoSha256:digest(p.lines.map(l=>({...l,revision:1})))}))
+  return {...approve(item),intakeSha256:digest(item),media}
+}
+async function hierarchy(t){
+  const api=await strict(t)
+  const grants=sourceRows.map(approve)
+  api.put(grants)
+  for(const item of sourceRows)await api.publish(item)
+  return {...api,grants}
+}
+
+test('photo and topo require specific evidence before storage despite a valid text licence',async t=>{
+  const {a,put,grants}=await hierarchy(t)
+  const submit=(item,status)=>a('/drafts',{item,reason:'test'},status)
+  await submit(withImage,403)
+  const allow=imageGrant(withImage)
+  for(const patch of [{approved:false},{privacyChecked:false},{reviewer:'writer'},{authentic:false},
+    {topoApproved:false},{topoAuthentic:false},{topoEvidence:''},{topoSha256:'changed'},
+    {scope:'wrong'},{rights:{...grant.rights,offline:false}},{evidence:'wrong'}]){
+    put([...grants,{...allow,media:[{...allow.media[0],...patch}]}])
+    await submit(withImage,403)
+  }
+  for(const patch of [{src:photo.src+'AA=='},{src:'data:image/jpeg;base64,/9j/2Q=='},
+    {lines:[{...photo.lines[0],verified:false}]},{author:'another'}]){
+    const item={...withImage,photos:[{...photo,...patch}]}
+    put([...grants,imageGrant(item)])
+    await submit(item,403)
+  }
+  put([...grants,allow])
+  await submit({...withImage,photos:[{...photo,alt:'different'}]},403)
+  assert.equal((await a('/state')).drafts.length,4)
+  assert.equal((await a('/state')).capabilities.media,true)
+  await submit(withImage,200)
+})
+
+test('verified media is delivered on request only, bound to offline hash, revoked on the next poll',async t=>{
+  const {a,get,publish,put,grants}=await hierarchy(t)
+  const online={...photo,id:'online',rights:{...photo.rights,offline:false}}
+  const item={...withImage,photos:[photo,online]}
+  const approval=imageGrant(item)
+  put([...grants,approval])
+  await publish(item)
+  const full=await get('/items/r')
+  assert.equal(full.photos[0].src,photo.src)
+  const delta=await get('/sync?since=5&lite=1')
+  assert.equal(delta.items.length,1)
+  assert.equal(delta.items[0].photos.length,2)
+  const lightweight=delta.items[0].photos[0]
+  assert.equal(lightweight.sha256,sha(photo.src))
+  assert.equal(lightweight.bytes,Buffer.byteLength(photo.src))
+  assert.deepEqual(lightweight.lines,photo.lines)
+  assert.ok(!JSON.stringify(delta).includes(photo.src))
+  assert.ok(!JSON.stringify(full).includes('evidence'))
+  const pkg=delta.offline
+  assert.deepEqual(pkg.sync.items.find(x=>x.id==='r').photos,[lightweight])
+  assert.equal(pkg.manifest.syncHash,digest(pkg.sync))
+  const target={version:delta.version,items:pkg.sync.items.toSorted((a,b)=>a.id.localeCompare(b.id))}
+  assert.equal(pkg.manifest.targetHash,digest(target))
+  const compact=await get('/sync?since=6&lite=1&compact=1')
+  assert.equal(compact.offline.manifest.targetHash,pkg.manifest.targetHash)
+  put([...grants,{...approval,media:[]}])
+  const revoked=await get('/sync?since='+delta.version)
+  assert.equal(revoked.withdrawn,true)
+  assert.deepEqual(revoked.offline.sync.items,[])
+  await get('/items/r',undefined,404)
+  assert.ok(!JSON.stringify(await a('/state')).includes(photo.src))
+})
+
+test('a replaced grant cannot release an earlier approved draft',async t=>{
+  const {a,b,get,put,grants}=await hierarchy(t)
+  put([...grants,imageGrant(withImage)])
+  const {id}=await a('/drafts',{item:withImage,reason:'test'})
+  await a('/drafts/'+id+'/submit',{})
+  await b('/drafts/'+id+'/approve',{})
+  put([...grants,approve(withImage)])
+  await b('/drafts/'+id+'/publish',{},422)
+  assert.equal((await get('/items/r')).photos,undefined)
+})

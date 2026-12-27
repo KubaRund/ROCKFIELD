@@ -1,4 +1,5 @@
 import {check,object,text} from './db.mjs'
+import {digest} from './auth.mjs'
 
 const kinds=['area','sector','rock','route']
 const strings=['description','access','approach','descent','orientation','material','grade','scale',
@@ -25,7 +26,7 @@ function restriction(x) {
       Date.parse(x.checkedAt)<Date.parse(x.reviewAt)))
 }
 function photo(x,it,map,test) {
-  check(only(x,['id','src','author','license','takenAt','alt','rights','lines','proof','verified'])&&
+  check(only(x,['id','src','author','source','license','takenAt','alt','rights','lines','proof','verified'])&&
     validId(x.id)&&text(x.author)&&text(x.license)&&text(x.alt)&&optionalDate(x.takenAt)&&rights(x.rights)&&
     text(x.src,2097152)&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(x.src),422,'Neúplný podklad')
   check(test||(x.verified===true&&text(x.proof)),422,'Chybí doklad k fotografii')
@@ -122,6 +123,7 @@ export function visible(item,map,light=false) {
     delete p.proof
     if(light) {
       p.bytes=Buffer.byteLength(p.src)
+      p.sha256=digest(p.src).toString('hex')
       delete p.src
     }
     p.lines=(p.lines||[]).filter(l=>{

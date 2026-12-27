@@ -24,8 +24,15 @@ test('Rozsah nikdy nepřenese stupeň mezi stupnicemi',()=>{
   assert.equal(guide.routes(items,{range:['DEMO','7','8']}).length,0)
 })
 test('Skrytá poloha či null nesmí vytvořit značku. Blízké značky se seskupí.',()=>{
-  const rock=items[0]
+  const rock={...items[0],verified:true,checkedAt:'2031-12-01'}
+  assert.deepEqual(guide.groups([{...rock,verified:false}],{zoom:1,x:0,y:0}),[])
   assert.deepEqual(guide.groups([rock,{...rock,id:'b'},{...rock,id:'c',visibility:'hidden'},{...rock,id:'d',lat:null}],{zoom:1,x:0,y:0}).map(g=>g.ids),[['r','b']])
+})
+test('Prázdný soubor nedoplňuje fiktivní mapu a rohy odpovídají výřezu',()=>{
+  assert.equal(guide.bounds([]),null)
+  const coords=[{...items[0],verified:true,checkedAt:'2031-12-01'}]
+  const {west,east}=guide.bounds(coords,{zoom:1,x:0,y:0})
+  assert.ok(west<5&&east>5)
 })
 test('Topo vztáhne pouze doložené linie ke správné skále',()=>{
   const line={verified:true,points:[[0,1],[1,.1]],routeId:'a'}

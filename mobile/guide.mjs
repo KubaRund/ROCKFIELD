@@ -24,16 +24,28 @@ export function routes(items,{grades=[],range,query='',scope,rocks}={}){
   })
 }
 
-// Project only visible points into a synthetic diagram. No substitute coordinates.
-export function groups(rocks,{zoom,x,y}){
-  const pts=rocks.filter(p=>['exact','approximate'].includes(p.visibility)&&
-    Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180)
-  const bounds=key=>[Math.min(...pts.map(p=>p[key])),Math.max(...pts.map(p=>p[key]))]
-  const [west,east]=bounds('lon'),[south,north]=bounds('lat')
+const located=p=>p.verified===true&&Number.isFinite(Date.parse(p.checkedAt))&&
+  ['exact','approximate'].includes(p.visibility)&&Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&
+  Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180
+export function bounds(rocks,{zoom=1,x=0,y=0}={}){
+  const pts=rocks.filter(located)
+  if(!pts.length)return null
+  const range=key=>{
+    const min=Math.min(...pts.map(p=>p[key])),max=Math.max(...pts.map(p=>p[key]))
+    return [(max+min)/2,Math.max(max-min,.001)/(.60*zoom)]
+  }
+  const [lon,width]=range('lon'),[lat,height]=range('lat')
+  const west=lon-width*(.5+x),north=lat+height*(.5+y)
+  return {west,north,east:west+width,south:north-height}
+}
+export function groups(rocks,view){
+  const pts=rocks.filter(located)
+  if(!pts.length)return []
+  const {west,east,south,north}=bounds(pts,view)
   const out=[]
   for(const p of pts){
-    const u=.5+x+zoom*.60*(p.lon-(east+west)/2)/(east-west||1)
-    const v=.5+y+zoom*.64*((north+south)/2-p.lat)/(north-south||1)
+    const u=(p.lon-west)/(east-west)
+    const v=(north-p.lat)/(north-south)
     if(u<0||u>1||v<0||v>1)continue
     const cluster=out.find(g=>Math.abs(u-g.u)<.38&&Math.abs(v-g.v)<.19)
     if(cluster)cluster.ids.push(p.id)

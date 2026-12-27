@@ -1,6 +1,6 @@
 export const uid=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16)).join('-')
 export function selection(routes,text,base=''){
-  return ['ROCKFIELD · DEMO · bez navigace',...routes.filter(r=>r?.rights?.share===true)
+  return ['ROCKFIELD · bez navigace',...routes.filter(r=>r?.rights?.share===true)
     .map(r=>r.name+(base?' '+base+'/#route='+encodeURIComponent(r.id):'')),text].join('\n').trim()
 }
 const keys=['id','routeId','note','tags','date','type']

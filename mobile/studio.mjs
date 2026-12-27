@@ -1,0 +1,212 @@
+import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,popup,close,toast,read,save} from './ui.mjs'
+import {uid,selection,stats,merge,transfer} from './personal.mjs'
+import {request,getBase,setBase,saveFile,share} from './transport.mjs'
+
+const split=s=>s.split(',').map(x=>x.trim()).filter(Boolean)
+const currentYear=()=>String(new Date().getFullYear())
+const entries=()=>read('entries',[])
+const tripIds=()=>read('trip',[])
+const favs=()=>read('favs',[])
+const byDate=(a,b)=>b.date.localeCompare(a.date)
+function accept(text,fn){
+  popup('Potvrzení',el('p',{},text),btn('Potvrdit',fn,'primary'),btn('Zrušit',close))
+}
+async function resize(file){
+  const pic=await createImageBitmap(file)
+  const scale=Math.min(1,800/Math.max(pic.width,pic.height))
+  const canvas=el('canvas',{width:pic.width*scale,height:pic.height*scale})
+  canvas.getContext('2d').drawImage(pic,0,0)
+  pic.close()
+  return canvas.toDataURL('image/jpeg',.78)
+}
+
+export function studio({all,find,go,openRoute,render}){
+  let user,diaryMode=0,year=currentYear(),tag=''
+  const api=(path,body,method='POST')=>request(path,{method,body,token:user?.token})
+  function profile(){
+    const base=inp('URL serveru',getBase(),'url')
+    const username=inp('Uživatelské jméno'),password=inp('Heslo','','password')
+    async function login(path){
+      user=await api(path,{username:username.value,password:password.value})
+      profile();render()
+    }
+    function erase(path){
+      const secret=inp('Heslo','','password')
+      popup('Vzdálený výmaz',el('p',{},path==='/account'?'Odstraníte účet a jeho vzdálené údaje.':'Smažete synchronizovaný deník.'),
+        fine('Místní kopie a zálohy zůstanou. Nejdříve je možné udělat zálohu.'),secret,
+        btn('Potvrdit výmaz',async()=>{
+          await api(path,{password:secret.value},'DELETE')
+          if(path==='/account')user=null
+          close();render();toast('Výmaz dokončen')
+        }))
+    }
+    popup('Profil a nastavení',title('Vzhled'),group(['Lesní světlo','Břidlice','Rukavice a slunce'],['light','night','sun'].indexOf(read('theme','light')),i=>{
+      save('theme',['light','night','sun'][i]);render();profile()
+    }),card(label('Server průvodce',base),btn('Použít server',async()=>{
+      await setBase(base.value.trim());user=null;location.reload()
+    })),user?[title(user.username),fine('Synchronizace jen po výběru a potvrzení.'),btn('Synchronizace deníku',syncDialog,'primary'),
+      btn('Odhlásit',async()=>{try{await api('/logout',{})}finally{user=null;profile();render()}}),
+      btn('Smazat deník na serveru',()=>erase('/journal')),btn('Smazat účet',()=>erase('/account'))]:
+      [fine('Deník je v tomto zařízení. Přihlášení jej neodešle. Účet je volitelný.'),
+        label('Jméno · 3–40 znaků, bez diakritiky',username),label('Heslo · alespoň 8 znaků',password),
+        row(btn('Přihlásit',()=>login('/login'),'primary'),btn('Založit účet',()=>login('/register')))],
+      btn('Záloha a obnova',backup),
+      btn('Smazat místní zápisy',()=>accept('Smažete všechny místní zápisy s obrázky. Server a zálohy zůstanou.',()=>{
+        save('entries',[]);close();render()
+      })))
+  }
+  function preview(data,done){
+    const changes=merge(entries(),data)
+    popup('Náhled sloučení',fine('Nové včetně konfliktů · '+(changes.entries.length-entries().length)+' / shodné · '+changes.same),
+      fine('Konflikty · '+changes.conflicts.length+' · zůstanou obě verze.'),
+      changes.conflicts.map(([a,b])=>card(a.note,el('hr'),b.note)),
+      btn('Přidat do telefonu',()=>{save('entries',changes.entries);close();render();done?.()},'primary'))
+  }
+  async function syncDialog(){
+    const remote=await api('/journal',undefined,'GET')
+    const local=entries()
+    const checks=local.map(()=>el('input',{type:'checkbox'}))
+    popup('Synchronizace deníku',fine('Cíl · '+getBase()+' / '+user.username),
+      btn('Převzít ze serveru · '+remote.entries.length,()=>preview(remote.entries)),
+      title('Odeslat vybrané'),fine('Vyberte zápisy včetně textu a štítků. Fotky zůstanou pouze v tomto zařízení.'),
+      local.map((e,i)=>label((e.date||'Bez data')+' · '+e.type+' · '+e.note,checks[i])),
+      btn('Náhled odeslání',()=>{
+        const chosen=transfer(local.filter((e,i)=>checks[i].checked))
+        if(!chosen.length)throw Error('Vyberte zápis')
+        const merged=merge(remote.entries,chosen)
+        popup('Náhled odeslání',fine('Konflikty · '+merged.conflicts.length+' · zachovat obě verze.'),
+          chosen.map(e=>card(e.note,fine(e.type,' · ',e.date,' · ',e.tags))),
+          btn('Odeslat na server',async()=>{
+            try{
+              await api('/journal',{entries:merged.entries,version:remote.version},'PUT')
+              close();toast('Odesláno')
+            }catch(e){
+              if(e.status!==409)throw e
+              popup('Novější verze',fine('Místní zápisy zůstaly zachované. Nejdřív zkontrolujte změny.'),btn('Porovnat',syncDialog))
+            }
+          },'primary'))
+      }))
+  }
+  function backup(){
+    const file=inp('','','file')
+    file.accept='.json'
+    popup('Záloha a obnova',fine('Soukromý soubor obsahuje místní zápisy, štítky a osobní fotky bez příloh průvodce. Zápisy · '+entries().length),
+      btn('Uložit zálohu',()=>saveFile('rockfield-denik.json',JSON.stringify(entries())),'primary'),
+      label('Načíst vlastní zálohu',file),btn('Zkontrolovat duplicity',async()=>{
+        if(!file.files[0]||file.files[0].size>10000000)throw Error('Vyberte soubor do 10 MB.')
+        preview(JSON.parse(await file.files[0].text()))
+      }))
+  }
+  function edit(routeId='',old){
+    const route=select([['','Bez vazby'],...all().map(r=>[r.id,r.name])],routeId)
+    const type=select(['Poznámka','Pokus','Přelez'].map(t=>[t,t]),old?.type)
+    const tags=inp('Oddělte čárkami',old?.tags),date=inp('',old?.date,'date')
+    const note=el('textarea',{value:old?.note||'',placeholder:'Poznámka'})
+    const file=inp('','','file'),remove=el('input',{type:'checkbox'})
+    file.accept='image/jpeg,image/png'
+    popup(old?'Upravit zápis':'Nový zápis',label('Cesta',route),row(label('Typ',type),label('Datum',date)),
+      note,label('Štítky',tags),label('Soukromá fotka · zmenší se na 800 px',file),old?.photo&&label('Odebrat fotku',remove),
+      btn('Uložit do telefonu',async()=>{
+        const photo=file.files[0]?await resize(file.files[0]):remove.checked?undefined:old?.photo
+        const e={id:old?.id||uid(),routeId:route.value,type:type.value,date:date.value,note:note.value,tags:tags.value,photo}
+        save('entries',[e,...entries().filter(a=>a.id!==e.id)])
+        close();render();toast('Zápis uložen')
+      },'primary'),old&&btn('Smazat zápis',()=>accept('Odstranit místní zápis i s přílohou?',()=>{
+        save('entries',entries().filter(e=>e.id!==old.id));close();render()
+      })))
+  }
+  function bookmark(r){
+    const marked=favs().some(f=>f.id===r.id)
+    return btn(icon('mark',marked),()=>{
+      const before=favs(),collection=inp('Sbírka','Oblíbené')
+      function toggle(){
+        save('favs',marked?before.filter(f=>f.id!==r.id):[...before,{id:r.id,name:collection.value}])
+        render()
+        popup(marked?'Odebráno':'Uloženo',btn('Vrátit změnu',()=>{save('favs',before);close();render()}),btn('Hotovo',close,'primary'))
+      }
+      if(marked)toggle()
+      else popup('Uložit záložku',collection,btn('Uložit',toggle,'primary'))
+    },marked?'marked':'','Záložka · '+r.name)
+  }
+  function entryCard(e){
+    return card(row(fine(e.type),fine(e.date||'Bez data')),
+      e.routeId&&find(e.routeId)&&btn(find(e.routeId).name,()=>openRoute(e.routeId)),e.note,
+      e.photo&&el('img',{src:e.photo,alt:'Soukromá fotografie'}),row(fine(e.tags),btn('Upravit',()=>edit(e.routeId,e))))
+  }
+  function history(id){
+    const records=entries().filter(e=>e.routeId===id)
+    return records.length?[title('Moje pokusy a zápisy'),records.sort(byDate).map(entryCard)]:[]
+  }
+  function diary(){
+    const local=entries(),totals=stats(local,year)
+    const pickYear=select([...new Set([currentYear(),...local.filter(e=>e.date).map(e=>e.date.slice(0,4))])].map(y=>[y,y]),year)
+    pickYear.onchange=()=>{year=pickYear.value;render()}
+    const tags=select([['','Všechny štítky'],...[...new Set(local.flatMap(e=>split(e.tags)))].map(t=>[t,t])],tag)
+    tags.onchange=()=>{tag=tags.value;render()}
+    return box('stack',btn([fine('Soukromý deník'),title(user?.username||'Můj profil'),user?'Synchronizace na přání':'Bez účtu · jen v telefonu'],profile,'profile'),
+      group(['Zápisy','Oblíbené','Sezóna'],diaryMode,i=>{diaryMode=i;render()}),
+      diaryMode===0?[tags,local.length?local.filter(e=>!tag||split(e.tags).includes(tag)).sort(byDate).map(entryCard):fine('Zatím tu nemáte žádný zápis.')]:
+      diaryMode===1?[fine('Uložené záložky · '+favs().length),favs().map(f=>{
+        const item=find(f.id)
+        return card(f.name,item?row(item.kind==='route'?btn(item.name,()=>openRoute(item.id)):item.name,bookmark(item)):'Nedostupné')
+      })]:[pickYear,card(row('Dny',totals.days),row('Pokusy',totals.attempts),row('Přelezy',totals.sends),row('Zápisy bez data',totals.undated))],
+      btn('Záloha a obnova',backup),btn('+ Nový zápis',()=>edit(),'float'))
+  }
+  function report(r,type){
+    if(!user)return profile()
+    const correction=type==='correction'
+    const field=inp('Pole'),value=inp('Navržená změna'),reason=inp('Důvod'),source=inp('Zdroj'),observed=inp('','','datetime-local')
+    popup(correction?'Návrh opravy':'Hlášení z terénu',r.name,correction&&[field,value],reason,source,label('Čas pozorování',observed),btn('Náhled',()=>{
+      if(!reason.value||!source.value||(correction&&(!field.value||!value.value)))throw Error('Doplňte povinné údaje')
+      const body={itemId:r.id,type,field:field.value,value:value.value,reason:reason.value,source:source.value,
+        observedAt:observed.value?new Date(observed.value).toISOString():''}
+      popup('Předat k moderaci',r.name,card(body.field,body.value,body.reason,fine(body.source,' · ',body.observedAt||'Bez data')),
+        btn('Odeslat',async()=>{await api('/reports',body);close();toast('Předáno k ověření')},'primary'))
+    }))
+  }
+  function addTrip(ids){save('trip',[...new Set([...tripIds(),...ids])]);go(4)}
+  async function polls(){
+    if(!user)return profile()
+    const {polls:items}=await api('/polls',undefined,'GET')
+    const names=inp('Jména účtů oddělte čárkami'),topic=inp('Otázka')
+    const options=tripIds().map(find).filter(r=>r?.rights?.share).map(r=>r.name)
+    popup('Soukromé hlasování',fine('Možnosti z plánu · '+options.join(', ')),topic,names,
+      btn('Pozvat k hlasování',async()=>{await api('/polls',{title:topic.value,options,invitees:split(names.value)});await polls()}),
+      items.map(p=>{
+        const path='/polls/'+encodeURIComponent(p.id)
+        const update=async data=>{await api(path,data,'PUT');await polls()}
+        const members=inp('Pozvaní',p.invitees.join(', '))
+        return card(title(p.title),p.options.map(v=>btn(v+' · '+Object.values(p.votes).filter(x=>x===v).length,()=>update({vote:v}))),
+          p.owner===user.username&&[members,btn('Upravit pozvané',()=>update({invitees:split(members.value)})),
+            btn('Ukončit hlasování',()=>accept('Odstranit hlasování?',async()=>{await api(path,undefined,'DELETE');await polls()}))])
+      }))
+  }
+  function trip(){
+    const ids=tripIds(),tasks=read('tasks',[]),task=inp('Úkol')
+    function change(next){save('tasks',next);render()}
+    function move(i,n){const [id]=ids.splice(i,1);if(n!==null)ids.splice(n,0,id);save('trip',ids);render()}
+    const pick=select([['','Vyberte cestu'],...all().map(r=>[r.id,r.name])])
+    return box('stack',row(btn('Hlasování',polls),btn('Hlášení',()=>{
+      popup('Hlášení z terénu',pick,btn('Pokračovat',()=>{if(pick.value)report(find(pick.value),'report')}))
+    })),title('Pořadí cest'),row(pick,btn('Přidat',()=>{if(pick.value)addTrip([pick.value])})),
+    ids.map((id,i)=>row(find(id)?btn(find(id).name,()=>openRoute(id)):'Nedostupné',i>0&&btn('↑',()=>move(i,i-1)),
+      i<ids.length-1&&btn('↓',()=>move(i,i+1)),btn('×',()=>move(i,null),'','Odstranit z plánu'))),
+    box('warning','Přístup a omezení neověřeny'),title('Moje příprava'),
+    tasks.map((t,i)=>row(label(t.text,el('input',{type:'checkbox',checked:t.done,onchange(){t.done=this.checked;change(tasks)}})),
+      btn('×',()=>change(tasks.filter((_,k)=>k!==i))))),
+    row(task,btn('Přidat úkol',()=>{if(task.value.trim())change([...tasks,{text:task.value,done:false}])})),
+    btn('Uložit jako šablonu',()=>{save('template',tasks.map(t=>t.text));toast('Šablona uložena')}),
+    btn('Přidat úkoly ze šablony',()=>change([...tasks,...read('template',[]).map(text=>({text,done:false}))])),
+    btn('Náhled sdílení',()=>{
+      const text=inp('Vlastní zpráva')
+      const items=ids.map(find).filter(r=>r?.rights?.share)
+      const choices=items.map(()=>el('input',{type:'checkbox',checked:true}))
+      popup('Sdílet výběr',items.map((r,i)=>label(r.name,choices[i])),text,btn('Náhled',()=>{
+        const base=getBase()
+        const msg=selection(items.filter((_,i)=>choices[i].checked),text.value,base.startsWith('https://')?base:'')
+        popup('Náhled sdílení',el('pre',{},msg),btn('Sdílet',()=>share(msg),'primary'))
+      }))
+    },'float'))
+  }
+  return {profile,edit,report,bookmark,history,diary,trip,addTrip}
+}

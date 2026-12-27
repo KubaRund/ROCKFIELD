@@ -93,7 +93,7 @@ export function mapView({ rocks, search, filters, choose, here, panel, online, r
       fine('Posun mapy potvrdíte tlačítkem Hledat zde.'))))))
   if (!fitBounds(rocks)) {
     const unconfigured = !getBase()
-    const heading = rocks.length ? 'Chybí poloha skal' : !online ? 'Mapa není dostupná' : 'Zatím tu nejsou skály'
+    const heading = rocks.length ? 'Bez ověřených souřadnic' : !online ? 'Mapa není dostupná' : 'Zatím tu nejsou skály'
     const hint = rocks.length ? 'Skály bez ověřené polohy najdete v seznamu.' :
       unconfigured ? 'Pro načtení katalogu nastavte adresu serveru. Účet nepotřebujete.' :
       online ? 'Jakmile budou k dispozici ověřené polohy, uvidíte je tady.' :

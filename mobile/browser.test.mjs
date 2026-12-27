@@ -73,7 +73,8 @@ test('Mobile browser: empty guide, local journal, account, publication and offli
         src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9KobjigAAAABJRU5ErkJggg=='
       }]}),
       item('route','route','rock',{grade:'6+',name:'Řádek testu'})]){
-    Object.assign(entry,{demo:false,verified:true,checkedAt:new Date().toISOString(),proof:'test',revision:0})
+    // Test-only citation exercises the allowed path. A DEMO citation is blocked even with demo:false.
+    Object.assign(entry,{source:'Internal test only',demo:false,verified:true,checkedAt:new Date().toISOString(),proof:'test',revision:0})
     const {id}=await a('/drafts',{item:entry,reason:'test'})
     await a('/drafts/'+id+'/submit',{})
     await b('/drafts/'+id+'/approve',{})

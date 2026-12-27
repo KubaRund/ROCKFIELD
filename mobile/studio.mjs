@@ -1,4 +1,4 @@
-import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,popup,close,toast,read,save} from './ui.mjs'
+import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,popup,catalogPopup,close,toast,read,save} from './ui.mjs'
 import {uid,selection,stats,merge,transfer} from './personal.mjs'
 import {request,getBase,setBase,saveFile,share} from './transport.mjs'
 
@@ -103,8 +103,17 @@ export function studio({all,find,go,openRoute,render}){
         preview(JSON.parse(await file.files[0].text()))
       }))
   }
+  function diaryRoutes(id){return select([['','Bez vazby'],...all().map(r=>[r.id,r.name])],id)}
+  function refreshPicker(){
+    const picker=modal.querySelector('select[data-route]')
+    if(!modal.open||!picker)return
+    const id=picker.value
+    picker.replaceChildren(...diaryRoutes(id).options)
+    if(find(id))picker.value=id
+  }
   function edit(routeId='',old){
-    const route=select([['','Bez vazby'],...all().map(r=>[r.id,r.name])],routeId)
+    const route=diaryRoutes(routeId)
+    route.dataset.route='true'
     const type=select(['Poznámka','Pokus','Přelez'].map(t=>[t,t]),old?.type)
     const tags=inp('Oddělte čárkami',old?.tags),date=inp('',old?.date,'date')
     const note=el('textarea',{value:old?.note||'',placeholder:'Poznámka'})
@@ -164,22 +173,37 @@ export function studio({all,find,go,openRoute,render}){
     if(!user)return profile()
     const correction=type==='correction'
     const field=inp('Pole'),value=inp('Navržená změna'),reason=inp('Důvod'),source=inp('Zdroj'),observed=inp('','','datetime-local')
-    popup(correction?'Návrh opravy':'Hlášení z terénu',r.name,correction&&[field,value],reason,source,label('Čas pozorování',observed),btn('Náhled',()=>{
+    catalogPopup(correction?'Návrh opravy':'Hlášení z terénu',r.name,correction&&[field,value],reason,source,label('Čas pozorování',observed),btn('Náhled',()=>{
       if(!reason.value||!source.value||(correction&&(!field.value||!value.value)))throw Error('Doplňte povinné údaje')
       const body={itemId:r.id,type,field:field.value,value:value.value,reason:reason.value,source:source.value,
         observedAt:observed.value?new Date(observed.value).toISOString():''}
-      popup('Předat k moderaci',r.name,card(body.field,body.value,body.reason,fine(body.source,' · ',body.observedAt||'Bez data')),
+      catalogPopup('Předat k moderaci',r.name,card(body.field,body.value,body.reason,fine(body.source,' · ',body.observedAt||'Bez data')),
         btn('Odeslat',async()=>{await api('/reports',body);close();toast('Předáno k ověření')},'primary'))
     }))
   }
   function addTrip(ids){save('trip',[...new Set([...tripIds(),...ids])]);go(4)}
+  function shareable(r){
+    if(r?.kind!=='route')return false
+    for(let i=0;i<4;i++){
+      if(r?.rights?.share!==true||r.stale||r.expiresAt!=null&&!(Date.now()<Date.parse(r.expiresAt)))return false
+      if(i===3)return r.kind==='area'
+      r=find(r.parentId)
+    }
+  }
+  function recheck(items){
+    if(items.some(r=>!shareable(find(r.id))||find(r.id).revision!==r.revision||find(r.id).name!==r.name)){
+      close()
+      throw Error('Oprávnění se změnila. Vyberte cesty znovu.')
+    }
+  }
   async function polls(){
     if(!user)return profile()
     const {polls:items}=await api('/polls',undefined,'GET')
     const names=inp('Jména účtů oddělte čárkami'),topic=inp('Otázka')
-    const options=tripIds().map(find).filter(r=>r?.rights?.share).map(r=>r.name)
-    popup('Soukromé hlasování',fine('Možnosti z plánu · '+options.join(', ')),topic,names,
-      btn('Pozvat k hlasování',async()=>{await api('/polls',{title:topic.value,options,invitees:split(names.value)});await polls()}),
+    const candidates=tripIds().map(find).filter(shareable)
+    const options=candidates.map(r=>r.name)
+    catalogPopup('Soukromé hlasování',fine('Možnosti z plánu · '+options.join(', ')),topic,names,
+      btn('Pozvat k hlasování',async()=>{recheck(candidates);await api('/polls',{title:topic.value,options,invitees:split(names.value)});await polls()}),
       items.map(p=>{
         const path='/polls/'+encodeURIComponent(p.id)
         const update=async data=>{await api(path,data,'PUT');await polls()}
@@ -193,14 +217,18 @@ export function studio({all,find,go,openRoute,render}){
     const ids=tripIds(),tasks=read('tasks',[]),task=inp('Úkol')
     function change(next){save('tasks',next);render()}
     function move(i,n){const [id]=ids.splice(i,1);if(n!==null)ids.splice(n,0,id);save('trip',ids);render()}
-    const pick=select([['','Vyberte cestu'],...all().map(r=>[r.id,r.name])])
+    const choices=[['','Vyberte cestu'],...all().map(r=>[r.id,r.name])]
+    const pick=select(choices)
     pick.setAttribute('aria-label','Cesta do plánu')
     task.setAttribute('aria-label','Nový úkol')
     const add=btn('Přidat',()=>{if(pick.value)addTrip([pick.value])})
     add.disabled=!pick.value
     pick.onchange=()=>{add.disabled=!pick.value}
     return box('stack rf-trip',row(btn('Můj plán',()=>task.focus()),btn('Hlasování',polls),btn('Hlášení',()=>{
-      popup('Hlášení z terénu',pick,btn('Pokračovat',()=>{if(pick.value)report(find(pick.value),'report')}))
+      const target=select(choices,pick.value)
+      catalogPopup('Hlášení z terénu',all().length?[label('Cesta',target),
+        btn('Pokračovat',()=>{if(target.value)report(find(target.value),'report');else toast('Vyberte cestu.')})]:
+        fine('K hlášení potřebujete cestu z katalogu.'))
     })),title('Pořadí cest'),all().length?row(pick,add):fine('Cesty přidáte po načtení katalogu.'),
     ids.map((id,i)=>row(find(id)?btn(find(id).name,()=>openRoute(id)):'Nedostupné',i>0&&btn('↑',()=>move(i,i-1)),
       i<ids.length-1&&btn('↓',()=>move(i,i+1)),btn('×',()=>move(i,null),'','Odstranit z plánu'))),
@@ -212,14 +240,16 @@ export function studio({all,find,go,openRoute,render}){
     btn('Přidat úkoly ze šablony',()=>change([...tasks,...read('template',[]).map(text=>({text,done:false}))])),
     btn('Náhled sdílení',()=>{
       const text=inp('Vlastní zpráva')
-      const items=ids.map(find).filter(r=>r?.rights?.share)
+      const items=ids.map(find).filter(shareable)
       const choices=items.map(()=>el('input',{type:'checkbox',checked:true}))
-      popup('Sdílet výběr',items.map((r,i)=>label(r.name,choices[i])),text,btn('Náhled',()=>{
+      catalogPopup('Sdílet výběr',items.map((r,i)=>label(r.name,choices[i])),text,btn('Náhled',()=>{
         const base=getBase()
-        const msg=selection(items.filter((_,i)=>choices[i].checked),text.value,base.startsWith('https://')?base:'')
-        popup('Náhled sdílení',el('pre',{},msg),btn('Sdílet',()=>share(msg),'primary'))
+        const chosen=items.filter((_,i)=>choices[i].checked)
+        recheck(chosen)
+        const msg=selection(chosen,text.value,base.startsWith('https://')?base:'')
+        catalogPopup('Náhled sdílení',el('pre',{},msg),btn('Sdílet',()=>{recheck(chosen);return share(msg)},'primary'))
       }))
     },'float'))
   }
-  return {profile,edit,report,bookmark,history,diary,trip,addTrip}
+  return {profile,edit,report,bookmark,history,diary,trip,addTrip,refreshPicker}
 }

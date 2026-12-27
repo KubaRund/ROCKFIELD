@@ -1,4 +1,4 @@
-import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,popup,close,toast,read,save,day} from './ui.mjs'
+import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,catalogPopup as popup,close,toast,read,save,day} from './ui.mjs'
 import {routes,gradeKey,notice} from './guide.mjs'
 import {mapView} from './map.mjs'
 import {studio} from './studio.mjs'
@@ -74,14 +74,20 @@ function showFilters(){
         filters.range=[r.scale,lo.value,hi.value];close();render()
       }))})
   }
-  popup('Filtry',fine('Přesné zápisy · zvolte jednu nebo více hodnot'),box('chips',grades.map(g=>
-    btn(g,()=>{
+  const apply=btn('Zobrazit · '+filtered().length,()=>{close();render()},'primary')
+  popup('Filtry',fine('Přesné zápisy · zvolte jednu nebo více hodnot'),box('chips',grades.map(g=>{
+    const choice=btn(g,()=>{
       const set=new Set(filters.grades)
       if(!set.delete(g))set.add(g)
       filters.grades=[...set]
-      render();showFilters()
-    },filters.grades?.includes(g)?'primary':''))),
-    row(btn('Vymazat',()=>{close();reset()}),btn('Zobrazit · '+filtered().length,()=>{close();render()},'primary')),
+      choice.classList.toggle('primary',set.has(g))
+      choice.setAttribute('aria-pressed',String(set.has(g)))
+      apply.textContent='Zobrazit · '+filtered().length
+      render()
+    },filters.grades?.includes(g)?'primary':'')
+    choice.setAttribute('aria-pressed',String(!!filters.grades?.includes(g)))
+    return choice
+  })),row(btn('Vymazat',()=>{close();reset()}),apply),
     title('Rozmezí obtížnosti'),ranges.map(a=>a.node),
     title('Moje předvolby'),name,btn('Uložit filtr jako předvolbu',()=>{
       if(name.value.trim())save('presets',[{name:name.value,filters},...saved].slice(0,30))
@@ -111,9 +117,13 @@ function routeRow(r){
 function compare(){
   const pair=selected.map(find).filter(Boolean)
   if(pair.length!==2)return fine('Vyberte přesně dvě cesty v seznamu.')
+  const field=(r,get)=>{
+    const rock=find(r.parentId),sector=find(rock.parentId)
+    return isCurrent([find(sector.parentId),sector,rock,r],guide.online)?get(r):'Neověřeno'
+  }
   return card(title('Srovnání'),warning(),[
-    ['Cesta',r=>r.name],['Stupeň',grade],['Délka',r=>r.length!=null?r.length+' m':null],
-    ['Jištění',r=>r.protection],['Skála',r=>find(r.parentId)?.name],['Zdroj',r=>r.source]
+    ['Cesta',r=>r.name],['Stupeň',grade],['Délka',r=>field(r,x=>x.length!=null?x.length+' m':null)],
+    ['Jištění',r=>field(r,x=>x.protection)],['Skála',r=>find(r.parentId)?.name],['Zdroj',r=>r.source]
   ].map(([label,fn])=>box('compare',fine(label),...pair.map(r=>box('',fn(r)??'Bez údaje')))))
 }
 function list(inMap=false){
@@ -138,8 +148,7 @@ function list(inMap=false){
 }
 
 function photoPanel(rock, route) {
-  const available = photos(rock)
-  const details = available
+  const details = photos(rock)
   const current = details.find(p=>p.lines?.some(line=>line.verified === true && line.routeId===route?.id)) || details[0]
   if (!current) {
     const canFetch = guide.online && rock?.photos?.some(p=>p.verified===true && p.author && p.license && p.rights?.online && !p.src)
@@ -189,7 +198,7 @@ function detail(r){
     !current&&fine(guide.online?'Aktuálnost údajů nelze ověřit.':'Bez připojení · aktuálnost nelze ověřit.'),
     box('rf-facts',box('noPrint',photoPanel(rock,r)),
       box('rf-fields',info('Přístup',access??'Neověřeno'),info('Jištění',current?r.protection:'Neověřeno'),
-        info('Délka cesty',r.length!=null?r.length+' m':null))),
+        info('Délka cesty',!current?'Neověřeno':r.length!=null?r.length+' m':null))),
     card(info('Výchozí místo',current?sector.approach:'Neověřeno'),
       info('Popis',current?r.description:'Neověřeno'),info('Sestup',current?r.descent??rock.descent:'Neověřeno')),
     box('card rf-source',el('strong',{},'Zdroj · '+r.source),row('Změna zdroje',day(r.changedAt)),row('Kontrola',day(r.checkedAt)),row('Stažení',day(guide.downloadedAt))),
@@ -199,9 +208,17 @@ function detail(r){
     btn('+ Zapsat do deníku',()=>personal.edit(r.id),'float'))
 }
 function render(){
+  const sameDetail=detailId&&main.dataset.route===detailId
+  const opened=sameDetail?[...main.querySelectorAll('details')].map(d=>d.open):[]
+  const focused=sameDetail?[...main.querySelectorAll('summary')].indexOf(document.activeElement):-1
   const actions=document.querySelector('#actions')
   actions.replaceChildren()
   renderPage()
+  main.dataset.route=detailId||''
+  if(opened.length)main.querySelectorAll('details').forEach((d,i)=>{
+    if(opened[i])d.open=true
+    if(i===focused)d.querySelector('summary')?.focus({preventScroll:true})
+  })
   const primary=main.querySelector('.float')
   if(primary)actions.append(primary)
 }
@@ -256,25 +273,50 @@ async function refreshNow() {
   toast(guide.online?'Katalog načten':'Katalog se nepodařilo načíst')
 }
 let updating=false
+let expiryTimer
+function updateGuide(raw,force=false){
+  const next=visibleGuide(raw)
+  const changed=guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
+    next.items.some((x,i)=>x.id!==guide.items[i]?.id||x.revision!==guide.items[i]?.revision||x.stale!==guide.items[i]?.stale)
+  if(changed||force){
+    document.querySelector('dialog.topo-viewer[open]')?.close()
+    if(modal.open&&modal.dataset.catalog)close()
+  }
+  guide=next
+  if(changed||force){
+    selected=selected.filter(find)
+    personal.refreshPicker()
+  }
+  if(changed||force||detailId||next.redraw&&tab<=2)render()
+  clearTimeout(expiryTimer)
+  const now=Date.now()
+  let deadline=Infinity
+  function watch(time){
+    const value=Date.parse(time)
+    if(value>now)deadline=Math.min(deadline,value)
+  }
+  watch(raw.reviewAt)
+  for(const item of raw.items){
+    watch(item.expiresAt)
+    for(const rule of item.restrictions||[]){watch(rule.from);watch(rule.until);watch(rule.reviewAt)}
+  }
+  if(Number.isFinite(deadline))expiryTimer=setTimeout(()=>updateGuide(loadGuide(),true),Math.min(2147483647,deadline-now))
+}
 async function sync(){
   if(updating||document.hidden)return
   updating=true
   try{
     const next=await refreshGuide()
     if(next.online)await autoDownload(next)
-    const changed=guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length
-    if(changed)document.querySelector('dialog.topo-viewer[open]')?.close()
-    guide=visibleGuide(next)
-    if(changed||detailId||next.redraw&&tab<=2)render()
+    updateGuide(next)
   }catch{
-    document.querySelector('dialog.topo-viewer[open]')?.close();guide=visibleGuide(disconnect())
-    render()
+    updateGuide(disconnect(),true)
   }finally{updating=false}
 }
 detailId=new URLSearchParams(location.hash.slice(1)).get('route')
 render()
 sync()
 window.addEventListener('online',sync)
-window.addEventListener('offline',()=>{document.querySelector('dialog.topo-viewer[open]')?.close();guide=visibleGuide(disconnect());render()})
+window.addEventListener('offline',()=>updateGuide(disconnect(),true))
 document.addEventListener('visibilitychange',sync)
 setInterval(sync,60000)

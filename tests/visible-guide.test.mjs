@@ -11,7 +11,7 @@ const chain = ['area', 'sector', 'rock', 'route'].map((kind, i) => ({
 }))
 
 test('unverified or demo parents hide descendants even if the leaf has rights', () => {
-  for (const patch of [{verified:false}, {demo:true}, {demo:null}, {source:' '},
+  for (const patch of [{verified:false}, {demo:true}, {demo:null}, {synthetic:true}, {source:' '},
     {rights:{}}, {checkedAt:'invalid'}, {checkedAt:'2035-01-01'}]) {
     const items = structuredClone(chain)
     Object.assign(items[1],patch)
@@ -50,4 +50,23 @@ test('no parent substitution, no inherited scale and no default position', () =>
   assert.equal(view.items[3].scale,undefined)
   items[3].parentId=items[0].id
   assert.equal(display.visibleGuide({items,online:true},now).items.length,3)
+})
+
+test('a stale ancestor or package hides coordinates, photos and practical fields on children', () => {
+  for (const inherited of [true,false]) {
+    const items = structuredClone(chain)
+    const guide = {items,online:true}
+    if(inherited) items[1].expiresAt = '2026-02-01T10:00:00Z'
+    else guide.reviewAt = '2026-02-01T10:00:00Z'
+    Object.assign(items[2],{visibility:'exact',lat:0,lon:0,photos:[{}]})
+    Object.assign(items[3],{protection:'TEST',length:1,restrictions:[{verified:true,text:'TEST'}]})
+    const shown=display.visibleGuide(guide,now).items
+    assert.equal(shown[2].lat,undefined)
+    assert.deepEqual(shown[2].photos,[])
+    assert.equal(shown[3].protection,undefined)
+    assert.equal(shown[3].length,undefined)
+    assert.equal(shown[3].restrictions[0].verified,false)
+    assert.equal(display.isCurrent(shown,true,now),false)
+    assert.equal(items[3].protection,'TEST')
+  }
 })

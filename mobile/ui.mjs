@@ -20,9 +20,13 @@ export function btn(text,fn,className='',name=''){
   const button=el('button',{type:'button',className,title:name},text)
   if(name)button.setAttribute('aria-label',name)
   button.onclick=async ev=>{
-    button.disabled=true
-    try{await fn(ev)}catch(e){toast(e.message||'Akci nelze dokončit')}
-    finally{button.disabled=false}
+    try{
+      const result=fn(ev)
+      if(result?.then){
+        button.disabled=true
+        try{await result}finally{button.disabled=false}
+      }
+    }catch(e){toast(e.message||'Akci nelze dokončit')}
   }
   return button
 }
@@ -34,9 +38,14 @@ export const group=(names,index,fn)=>box('tabs',names.map((n,i)=>{
 export const modal=document.querySelector('dialog')
 export const close=()=>modal.close()
 export function popup(heading,...kids){
+  delete modal.dataset.catalog
   modal.replaceChildren(row(el('h2',{id:'modal-heading'},heading),btn('×',close,'round','Zavřít')),...kids.flat().filter(Boolean))
   if(!modal.open)modal.showModal()
   modal.scrollTop=0
+}
+export function catalogPopup(...args){
+  popup(...args)
+  modal.dataset.catalog='true'
 }
 let timer
 const t=document.querySelector('aside')

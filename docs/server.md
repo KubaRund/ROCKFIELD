@@ -1,0 +1,27 @@
+# Server a redakční rozhraní v1
+
+Node 24. Spustit v kořeni pomocí `node server/main.mjs`. Výchozí úložiště je `.local/rockfield.sqlite`. Nový server startuje s prázdným katalogem. Testovací záznamy existují pouze v izolovaných testech. Server odmítne otevřít testovací databázi v běžném režimu.
+
+Pro lokální zkoušku správce vytvoří obsluha z důvěryhodné konzole příkazem `node server/manage.mjs create jmeno owner` nebo `node server/manage.mjs create jmeno editor oblastID`. Náhodné heslo se ukáže jednou. Druhý krok pro test poskytuje `node server/manage.mjs otp jmeno`. Jednorázový šestimístný kód má platnost dvě minuty. Konzole musí zůstat oddělená od klienta. Před nasazením je nezbytné zavést skutečný nezávislý druhý faktor a správu identit.
+
+## JSON pod /api/v1/admin
+
+- POST /login {username,password,otp} → {username,role,token,areaId}. Přidávat Authorization Bearer, POST /logout {}. Chyby mají {error} včetně chyb 401/403/409/422. Všechny další POST vracejí alespoň {ok:true}. Po úspěchu znovu načíst stav.
+- GET /state → {version,items:Item[],archived:Item[],drafts:Draft[],reports:Report[],audit:Event[],users:User[]}. Jen povolený rozsah. User = {username,role,areaId} kde owner má areaId null. Role owner, editor (návrhy), reviewer (návrhy a kontrola), publisher (kontrola a vydání), moderator (pouze hlášení a veřejné hodnoty), disabled. Owner má všechny činnosti kromě sebekontroly. Uživatelé a audit jen pro owner.
+- POST /drafts {item:Item,reason:string} → {ok:true,id}. Celý nový obsah včetně číselné revision (0 pro nové). ID text ASCII písmena, číslice, pomlčka, podtržítko. Nové položky od editorů pod již vydaným rodičem. Odeslat ke kontrole samostatně.
+- Draft = {id,item,before:Item|null,reason,author,status,reviewer,comment}. status draft, submitted, approved, returned, published. POST /drafts/:id/submit {} (autor), /drafts/:id/approve {} nebo /drafts/:id/return {reason} (jiný kontrolor), /drafts/:id/publish {} (vydavatel). Oprava jako nový návrh. DELETE /drafts/:id vlastní nevydaný návrh ve stavu draft nebo returned.
+- POST /archive {id,revision,reason} (owner nebo publisher) pozastaví celý podstrom. Obnovit přes nový návrh z archivované položky s novou kontrolou.
+- POST /import {batchId:string,reason:string,confirmed:true,items:Item[]} → {ok:true,ids:string[]}. Pouze vybrané, max. 100, celá dávka atomicky jako návrhy. Opakování shodného batchId a obsahu vrátí stejná ID. Pouze owner.
+- Report = {id,itemId,type,field,value,reason,source,observedAt,createdAt,status,comment}. POST /reports/:id {status,comment} kde status new, assigned, waiting, forwarded, resolved, rejected. Owner a moderator.
+- Event = {id,at,actor,action,target,reason}. POST /roles {username,role,areaId,reason,password,otp} jen owner s novým kódem a vlastním heslem, pouze změna role existujícího správce (založení konzolí).
+
+Položky podle [společného kontraktu](api.md). Navíc width, inclination, surface, terrain, routeType, order (číslo). Nový záznam musí mít demo:false, verified:true, veřejnou citaci source, datum checkedAt, privátní referenci proof a čtyři příznaky práv online, offline, print a share. Snímky mají vlastní ověření, doklad, licenci a autora. Datum ani zaškrtnutí nenahrazuje nezávislou věcnou kontrolu. Používejte pouze podklady s doloženým oprávněním k uložení a publikaci. Převzaté soubory bez očisty a kontroly do systému nepatří. Přístup do soukromého deníku správa nemá.
+
+## Omezení lokální verze
+
+- Server poslouchá na loopback portu 8787. Přenáší JSON, nejvýše 10 MiB na žádost. Snímky PNG/JPEG do 2 MiB včetně kódování. Kontroluje základní strukturu a blokuje vybrané části se soukromými metadaty. Úplná validace a dekódování každého souboru nejsou součástí tohoto serveru.
+- Přezkum a vydání probíhají po celých položkách. Pro jednotlivá pole založte oddělené návrhy. Převod mezi oblastmi, sloučení objektů, vlastní číselníky a export se nenabízejí. Archive odpojuje podstrom a ruší připojené linie a oprávnění. Není to fyzický výmaz obrazů ze starších revizí.
+- Lokální úložiště vyžaduje soukromý adresář a ochranu disku. Synchronizovaný deník není koncově šifrovaný. Účet i deník lze odstranit po novém ověření heslem. Server nevytváří zálohy. Změny na odpojeném zařízení mohou být zastaralé.
+- Před veřejným provozem je nutné vyřešit identitu, samostatný druhý faktor, omezení provozu, revokaci a dobu uchování včetně záloh a bezpečný přenos. Tento testovací server nepřipojujte přímo k veřejné síti.
+
+Automatické testy se spouštějí příkazem `node --test server/api.test.mjs server/private.test.mjs`.

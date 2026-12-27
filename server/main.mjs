@@ -9,6 +9,7 @@ import {security} from './auth.mjs'
 import {purgeExpired} from './report-photo.mjs'
 import {mapService} from './maps.mjs'
 import {readRegions,manageRegions} from './regions.mjs'
+import {batchConversion} from './batch-conversion.mjs'
 import {readCollections,editCollections} from './collections.mjs'
 import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution,managePackages,currentRelease} from './distribution.mjs'
 
@@ -66,6 +67,11 @@ function route(db,req,url,b,test,registry,restricted) {
   }
   if(staff&&path.startsWith('/security'))return security(db,who,method,path,b)
   if(staff){
+    if(method==='POST'&&(path==='/definitions/batch/preview'||path==='/definitions/batch')){
+      check(who.role==='owner',403)
+      if(restricted)check(currentRelease(db,registry,new Date().toISOString()),403,'Nejdříve ověřte vydání v registru.')
+      return batchConversion(db,who.username,b,test,path.endsWith('/preview'))
+    }
     if(restricted){
       if(path==='/packages')return managePackages(db,who,method,b,registry)
       if(path==='/packages/regions'&&method==='POST')return manageRegions(db,who,b,registry)

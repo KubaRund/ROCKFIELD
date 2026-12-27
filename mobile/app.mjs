@@ -1,5 +1,5 @@
 import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,catalogPopup as popup,close,toast,read,save,day} from './ui.mjs'
-import {routes,gradeKey,notice} from './guide.mjs'
+import {routes,gradeKey,notice,fold} from './guide.mjs'
 import {lookupButton,checkIndex} from './names.mjs'
 import {mapView,openLayer} from './map.mjs'
 import {studio} from './studio.mjs'
@@ -346,7 +346,27 @@ function mergeNavigation(chain){
       btn((original?'Hlavní záznam · ':'Původní záznam · ')+other.name,open,'chip'))
   }))
 }
+// A reviewed location may have no published descendants. Never create a route to display it.
+function branchesWithoutRoutes(){
+  if(mode!==0||filters.unavailable||filters.range||filters.grades?.length||
+    Object.values(filters.attributes||{}).some(v=>v.length))return []
+  const parents=new Set(guide.items.map(i=>i.parentId))
+  const kinds={area:'Oblast',sector:'Sektor',rock:'Skála'}
+  const q=fold(filters.query?.trim())
+  return guide.items.flatMap(item=>{
+    if(!kinds[item.kind]||parents.has(item.id)||filters.rocks&&!filters.rocks.includes(item.id))return []
+    const chain=[item]
+    while(chain.at(-1).parentId)chain.push(find(chain.at(-1).parentId))
+    if(filters.scope&&!chain.some(r=>r.id===filters.scope))return []
+    if(q&&!chain.some(r=>[r.name,...(r.aliases||[])].some(n=>fold(n).includes(q))))return []
+    return card(fine(kinds[item.kind]+' · Bez vydaných cest'),title(item.name),warning(),
+      chain.reverse().map(r=>box('rf-index',fine(r.name+' · '+r.source),
+        fine((r.stale?'Neaktuální · ':'')+'Kontrola '+day(r.checkedAt)),
+        r.restrictions?.length&&restrictionRow(r,isCurrent(chain,guide.online)))))
+  })
+}
 function list(inMap=false){
+  const partial=inMap?[]:branchesWithoutRoutes()
   const results=filtered()
   const matching=new Map(results.map(r=>[r.id,r]))
   const grouped=new Map(),secondary=new Set()
@@ -375,7 +395,8 @@ function list(inMap=false){
     selected.length>0&&card(row('Výběr · '+selected.length,btn('Zrušit',()=>{selected=[];render()})),
       box('chips',selected.map(id=>btn((find(id)?.name||'Nedostupné')+' ×',()=>{selected=selected.filter(x=>x!==id);render()}))),
       row(btn('Do plánu',()=>personal.addTrip(selected)),btn('Uložit offline',()=>go(2))))],
-    !rocks.length&&card('Žádné výsledky',btn('Vymazat filtry',reset)),
+    !rocks.length&&!partial.length&&card('Žádné výsledky',btn('Vymazat filtry',reset)),
+    partial,
     rocks.map(rock=>{
       const sector=find(rock.parentId)
       return box('card rf-rock',row(box('',fine(sector?.name),title(rock.name)),personal.bookmark(rock)),

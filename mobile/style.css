@@ -77,7 +77,8 @@ aside[role=status]{pointer-events:none}
 .rf-names[hidden]{display:none}
 .rf-index{overflow-wrap:anywhere;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 .rf-index p{margin:0}
-.rf-index small{user-select:text}
+.rf-index small,.rf-index small span{user-select:text;-webkit-user-select:text}
+.rf-index a{color:var(--ink);text-decoration:underline}
 .rf-index-entry{padding:10px 0 0 12px;border-left:2px solid var(--line)}
 .profile,.empty{background:var(--soft);color:var(--ink);border-radius:22px;display:flex;flex-direction:column;padding:23px}
 .profile{align-items:flex-start}

@@ -40,9 +40,14 @@ export async function checkIndex(online){
     document.querySelectorAll('.rf-names').forEach(x=>x.hidden=false)
   }catch{if(id===serial)clear()}
 }
+function address(url){
+  if(!/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}\/[a-zA-Z0-9_/-]+$/.test(url))return fine('Adresa není dostupná.')
+  return globalThis.Rockfield?fine('Adresa ke zkopírování · ',el('span',{},url)):
+    fine(el('a',{href:url,target:'_blank',rel:'noopener noreferrer'},url))
+}
 function source(r){
   return el('details',{},el('summary',{},'Zdroj · verze '+r.version),
-    fine(r.source_url),fine('Úprava v OSM · '+day(r.last_edit)+' · sada změn '+r.last_changeset))
+    address(r.source_url),fine('Úprava v OSM · '+day(r.last_edit)+' · sada změn '+r.last_changeset))
 }
 function show(data){
   const q=inp('Oblast, skála nebo nástup','','search')
@@ -81,11 +86,11 @@ function show(data){
   const view=box('rf-index noPrint',fine('Pouze místně · neúplné · kontrola '+day(data.checkedAt)),
     box('warning','Přístup a omezení neověřeny'),
     el('p',{},'Názvy skal a nástupů podle OpenStreetMap. Průběh cest, obtížnost, jištění, polohy a aktuální podmínky nejsou doložené. Bez navigace.'),
-    fine(data.attribution+' · '+data.license),fine(data.source),fine('Snímek OSM · '+data.snapshotAt),
-    el('details',{},el('summary',{},'Licence a rozsah'),fine(data.licenseUrl),
+    fine(data.attribution+' · '+data.license),address(data.source),fine('Snímek OSM · '+data.snapshotAt),
+    el('details',{},el('summary',{},'Licence a rozsah'),address(data.licenseUrl),
       fine('Výběr názvů a vazeb z mapové databáze. Každý záznam má vlastní odkaz, verzi a datum změny. Bez terénního ověření.')),
     label('Hledat v názvech',q),status,
-    data.references.map(r=>card(el('strong',{},r.query),fine('Jen externí odkaz mimo rejstřík. Chybí podklady pro převzetí skal a cest.'),fine(r.url))),
+    data.references.map(r=>card(el('strong',{},r.query),fine('Jen externí odkaz mimo rejstřík. Chybí podklady pro převzetí skal a cest.'),address(r.url))),
     entries,row(btn('Znovu ověřit',open)))
   active=view
   popup('Místní rejstřík skal',view)

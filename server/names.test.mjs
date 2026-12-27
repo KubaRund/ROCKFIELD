@@ -90,6 +90,7 @@ test('phone shows source, search and gaps, closes on revocation, and keeps no in
   const dialog=p.getByRole('dialog')
   assert.match(await dialog.innerText(),/© OpenStreetMap contributors/)
   assert.match(await dialog.innerText(),/TEST D/)
+  assert.equal(await dialog.locator('a[href="https://example.org/test/"]').getAttribute('rel'),'noopener noreferrer')
   assert.match(await dialog.innerText(),/Přístup a omezení neověřeny/)
   await dialog.getByRole('searchbox').fill('cerveny')
   await dialog.getByText('TEST Červený',{exact:true}).waitFor()

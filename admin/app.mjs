@@ -246,7 +246,7 @@ async function send(path,body,target=page,method){
 function render(){
  const finishFocus=prepareViewFocus()
  callbacks=[]
- if(state.fieldPolicy)return renderLimited()
+ if(state.fieldPolicy){renderLimited();finishFocus();return}
  const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
  views.definitions=definitionsPage
  views.security=securityPage
@@ -1238,7 +1238,7 @@ function renderLimited(){
  const drafts=page==='drafts'
  const heading=page==='security'?'Zabezpečení':drafts?'Návrhy':'Katalog'
  const content=page==='security'?securityPage():drafts?limitedDrafts():limitedCatalog()
- shell.innerHTML=`<nav aria-label="Správa">${brand}${btn('Katalog',()=>go('catalog'),drafts?'':'on')}
+ shell.innerHTML=`<nav aria-label="Správa">${brand}${btn('Katalog',()=>go('catalog'),drafts||page==='security'?'':'on')}
    ${me.role!=='moderator'?btn('Návrhy',()=>go('drafts'),drafts?'on':''):''}</nav>
    <div><header>${badge(roles[me.role]+' · '+me.areaId)}
    ${btn('Zabezpečení',showSecurity)}

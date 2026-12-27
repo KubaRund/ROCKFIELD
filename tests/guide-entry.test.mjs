@@ -266,6 +266,19 @@ test('mobile entry · internal API fixtures only',{skip:!process.env.RF_PLAYWRIG
     assert.deepEqual(writes,[])
   })
 
+  await scenario('independently published area without a route retains attribution and unknown access',async({p,button,rows,publish,refresh})=>{
+    const area={...base,id:'g',kind:'area',name:'TEST Samostatná',parentId:null,source:'TEST approved title'}
+    rows.push(area)
+    publish(area)
+    await refresh()
+    await button('Skály').click()
+    await button('TEST Samostatná').click()
+    assert.match(await p.locator('main').innerText(),/TEST approved title/)
+    assert.match(await p.locator('main').innerText(),/Přístup a omezení neověřeny/)
+    assert.match(await p.locator('main').innerText(),/Bez vydaných cest/)
+    assert.equal(await p.locator('.rf-rock').count(),0)
+  })
+
   await scenario('grade choice is announced and retains keyboard focus',async({p,button})=>{
     await button('Skály').click()
     await button('Filtry').click()

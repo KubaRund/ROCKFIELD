@@ -176,6 +176,10 @@ public final class MainActivity extends Activity {
         }catch(RuntimeException e){finishPosition(null);}
     }
     public final class Bridge {
+        @JavascriptInterface public String version(){
+            try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+            catch(PackageManager.NameNotFoundException e){return "";}
+        }
         @JavascriptInterface public void restart(){
             ui.post(()->web.loadUrl(HOME+"index.html"));
         }
@@ -212,7 +216,7 @@ public final class MainActivity extends Activity {
                 pendingSave=text;
                 startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE,"rockfield-denik.json"),12);
+                    .putExtra(Intent.EXTRA_TITLE,"rockfield-vyber.json".equals(name)?name:"rockfield-denik.json"),12);
             });
         }
     }

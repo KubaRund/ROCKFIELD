@@ -6,6 +6,16 @@ import {instant} from '../data-quality/time.mjs'
 const readPolls=db=>db.all('SELECT data FROM polls').map(x=>JSON.parse(x.data))
 const members=p=>[p.owner,...p.invitees]
 
+const journalKeys=new Set(['id','note','type','routeId','date','tags'])
+function journalEntry(row){
+  if(!object(row)||!text(row.id,10000)||typeof row.note!=='string')return false
+  if(Object.entries(row).some(([k,v])=>!journalKeys.has(k)||typeof v!=='string'||v.length>10000))return false
+  if(row.type!==undefined&&!['Poznámka','Pokus','Přelez'].includes(row.type))return false
+  if(!row.date)return true
+  const date=new Date(row.date)
+  return /^\d{4}-\d\d-\d\d$/.test(row.date)&&Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===row.date
+}
+
 function savePoll(db,p) {
   p.votes=Object.fromEntries(Object.entries(p.votes).filter(([user])=>members(p).includes(user)))
   db.run('INSERT OR REPLACE INTO polls VALUES(?,?)',p.id,JSON.stringify(p))
@@ -49,15 +59,30 @@ export function personal(db,{username},method,path,b) {
   if(path==='/journal') {
     const current=db.one('SELECT version,entries FROM journals WHERE username=?',username)
     const version=current?.version??0
-    if(method==='GET')return {version,entries:JSON.parse(current?.entries??'[]')}
-    if(method==='DELETE')verify(db,username,b,false)
-    else {
+    const previous=JSON.parse(current?.entries??'[]')
+    if(method==='GET')return {version,entries:previous}
+    let entries
+    if(method==='DELETE'){
+      verify(db,username,b,false)
+      check(Object.keys(b).every(k=>['password','ids','version'].includes(k)),422)
+      if(Object.hasOwn(b,'version')||Object.hasOwn(b,'ids')){
+        check(b.version===version,409)
+        const ids=b.ids
+        check(Array.isArray(ids)&&ids.length>0&&ids.length<=2000&&ids.every(id=>text(id,10000)),422)
+        const selected=new Set(ids)
+        entries=previous.filter(e=>!selected.has(e.id))
+        check(selected.size===ids.length&&previous.length-entries.length===selected.size,422)
+      }else entries=[] // v1 whole-journal deletion, explicitly authenticated
+    }else {
       check(method==='PUT',404)
       check(b.version===version,409)
-      check(Array.isArray(b.entries)&&b.entries.length<=2000&&b.entries.every(object))
+      entries=b.entries
+      check(Array.isArray(entries)&&entries.length<=2000&&entries.every(journalEntry),422)
+      const ids=new Set(entries.map(e=>e.id))
+      check(ids.size===entries.length,422)
+      check(previous.every(e=>ids.has(e.id)),403,'Pro výmaz použijte správu zápisů a znovu ověřte přihlášení.')
     }
     // A wipe advances the generation. Old clients cannot silently recreate deleted entries.
-    const entries=method==='DELETE'?[]:b.entries
     db.run('INSERT OR REPLACE INTO journals VALUES(?,?,?)',username,version+1,JSON.stringify(entries))
     return {version:version+1,entries}
   }

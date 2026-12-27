@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
+import {readFile} from 'node:fs/promises'
 import {setup} from '../server/fixtures.mjs'
 import * as personal from '../mobile/personal.mjs'
 
@@ -10,6 +11,69 @@ const record={id:'a',routeId:'',note:'A',date:'',tags:'',type:'Poznámka'}
 const phone=[{...record,photo:'local'}, {...record,id:'b',note:'phone only'}]
 const other={...record,id:'c',note:'server only'}
 const remote={version:2,entries:[record,other]}
+
+test('phone selects individual server notes for restore or erasure and leaves local entries alone',
+  {skip:!process.env.RF_PLAYWRIGHT},async t=>{
+  const {base,user}=await setup(t,null)
+  const {password,call}=await user('manage_test')
+  await call('/journal',{version:0,entries:[record,other]},200,'PUT')
+  const {chromium}=createRequire(import.meta.url)(resolve(process.env.RF_PLAYWRIGHT))
+  const browser=await chromium.launch({executablePath:process.env.RF_CHROME})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:360,height:720},isMobile:true,hasTouch:true})
+  page.setDefaultTimeout(4500)
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await page.goto(base)
+  await click('Deník')
+  await click('Profil a nastavení')
+  await page.getByPlaceholder('Uživatelské jméno').fill('manage_test')
+  await page.getByPlaceholder('Heslo').fill(password)
+  await click('Přihlásit')
+  await click('Spravovat zápisy na serveru')
+  await page.getByLabel(/server only/).check()
+  const download=page.waitForEvent('download')
+  await click('Uložit vybrané do souboru')
+  const selected=await download
+  assert.equal(selected.suggestedFilename(),'rockfield-vyber.json')
+  assert.deepEqual(JSON.parse(await readFile(await selected.path(),'utf8')),[other])
+  await click('Převzít vybrané')
+  await click('Přidat do telefonu')
+  await page.locator('main .card').filter({hasText:'server only'}).waitFor()
+  assert.equal(await page.locator('main').getByText('A',{exact:true}).count(),0)
+  await click('Profil a nastavení')
+  await click('Spravovat zápisy na serveru')
+  await page.getByLabel(/server only/).check()
+  await click('Smazat vybrané ze serveru')
+  assert.match(await page.getByRole('dialog').innerText(),/server only/)
+  assert.deepEqual((await call('/journal')).entries,[record,other])
+  await page.getByPlaceholder('Heslo').fill(password)
+  await click('Potvrdit výmaz')
+  await page.getByText('Výmaz dokončen',{exact:true}).waitFor()
+  assert.deepEqual((await call('/journal')).entries,[record])
+  assert.match(await page.locator('main').innerText(),/server only/)
+  await click('Profil a nastavení')
+  await click('Smazat deník na serveru')
+  await page.getByText('Zápisy k výmazu · 1',{exact:true}).waitFor()
+  await call('/journal',{version:2,entries:[record,other]},200,'PUT')
+  await page.getByPlaceholder('Heslo').fill(password)
+  await click('Potvrdit výmaz')
+  await page.getByText('Deník se změnil',{exact:true}).waitFor()
+  assert.deepEqual((await call('/journal')).entries,[record,other])
+})
+
+test('profile distinguishes the installed Android version from catalogue changes',
+  {skip:!process.env.RF_PLAYWRIGHT},async t=>{
+  const {base}=await setup(t,null)
+  const {chromium}=createRequire(import.meta.url)(resolve(process.env.RF_PLAYWRIGHT))
+  const browser=await chromium.launch({executablePath:process.env.RF_CHROME})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:360,height:720}})
+  page.setDefaultTimeout(3500)
+  await page.addInitScript(()=>{globalThis.Rockfield={version:()=>'TEST-APP'}})
+  await page.goto(base)
+  await page.getByRole('button',{name:'Nastavit server',exact:true}).click()
+  assert.match(await page.getByRole('dialog').innerText(),/Android · TEST-APP/)
+})
 
 test('selected journal sync compares three versions and never uploads photos or unrelated notes',()=>{
   assert.equal(typeof personal.reconcile,'function')

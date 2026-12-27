@@ -2,6 +2,39 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {setup} from './fixtures.mjs'
 
+// Isolated test accounts and text entries only.
+test('journal rejects unexpected data, duplicate IDs and deletion through PUT',async t=>{
+  const {user}=await setup(t,null)
+  const {call}=await user('journal_test')
+  const e={id:'a',routeId:'',note:'TEST',date:'',tags:'',type:'Poznámka'}
+  for(const rows of [[{...e,photo:'not allowed'}],[{...e,extra:{}}],[e,e],[{...e,note:3}],
+    [{...e,date:'2025-02-29'}],[{...e,type:'unknown'}],[{...e,id:''}],[{...e,tags:[]}]]){
+    await call('/journal',{version:0,entries:rows},422,'PUT')
+  }
+  const result=await call('/journal',{version:0,entries:[e]},200,'PUT')
+  await call('/journal',{version:1,entries:[]},403,'PUT')
+  assert.deepEqual(await call('/journal'),result)
+})
+
+test('selective erasure needs the same owner, password, exact version and complete selection',async t=>{
+  const {user}=await setup(t,null)
+  const {call,password}=await user('erase_test')
+  const e={id:'a',routeId:'',note:'TEST',date:'',tags:'',type:'Poznámka'}
+  const saved=await call('/journal',{version:0,entries:[e,{...e,id:'b'}]},200,'PUT')
+  const remove={password,ids:['b'],version:1}
+  await call('/journal',{...remove,password:''},401,'DELETE')
+  await call('/journal',{...remove,version:0},409,'DELETE')
+  for(const ids of [[],['b','b'],['b','missing'],null,42]){
+    await call('/journal',{...remove,ids},422,'DELETE')
+  }
+  await call('/journal',{password,version:1,wrong:['b']},422,'DELETE')
+  assert.deepEqual(await call('/journal'),saved)
+  const deleted=await call('/journal',remove,200,'DELETE')
+  assert.deepEqual(deleted,{version:2,entries:[e]})
+  await call('/journal',saved,409,'PUT')
+  assert.deepEqual(await call('/journal'),deleted)
+})
+
 test('user isolation and tombstones across sessions',async t=>{
   const {client,user,staff}=await setup(t)
   const alice=await user('alice'), bob=await user('bobby')

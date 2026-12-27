@@ -81,18 +81,56 @@ export function studio({all,find,go,openRoute,render}){
       user={...result,server:getBase()}
       profile();render()
     }
-    function erase(path){
+    function erase(path,chosen,version){
       const secret=inp('Heslo','','password')
-      popup('Vzdálený výmaz',el('p',{},path==='/account'?'Odstraníte účet a jeho vzdálené údaje.':'Smažete synchronizovaný deník.'),
-        fine('Místní kopie a zálohy zůstanou. Nejdříve je možné udělat zálohu.'),secret,
+      popup('Vzdálený výmaz',el('p',{},path==='/account'?'Odstraníte účet a jeho vzdálené údaje.':
+        chosen?'Smažete vybrané zápisy ze serveru · '+chosen.length:'Smažete synchronizovaný deník.'),
+        fine(getBase()+' / '+user.username),chosen&&fine('Zápisy k výmazu · '+chosen.length),
+        chosen?.map(e=>card(e.note,fine(e.type,' · ',e.date||'Bez data'))),
+        fine('Automatický přenos se zastaví. Místní kopie a zálohy zůstanou. Lhůta výmazu externích záloh není určena.'),
+        label('Heslo k účtu',secret),
         btn('Potvrdit výmaz',async()=>{
           stop()
-          await api(path,{password:secret.value},'DELETE')
+          try{
+            const selection=chosen?{version,ids:chosen.map(e=>e.id)}:{}
+            await api(path,{password:secret.value,...selection},'DELETE')
+          }catch(e){
+            if(e.status!==409)throw e
+            return popup('Deník se změnil',fine('Nic se nesmazalo. Zkontrolujte aktuální seznam.'),btn('Načíst znovu',manage))
+          }finally{secret.value=''}
           if(path==='/account')user=null
           close();render();toast('Výmaz dokončen')
         }))
     }
-    popup('Profil a nastavení',title('Vzhled'),group(['Lesní světlo','Břidlice','Rukavice a slunce'],['light','night','sun'].indexOf(read('theme','light')),i=>{
+    async function manage(){
+      const owner=user
+      const remote=validateJournal(await api('/journal',undefined,'GET'))
+      if(owner!==user||!modal.open)return
+      const checks=remote.entries.map(()=>el('input',{type:'checkbox'}))
+      function selected(){
+        const rows=remote.entries.filter((_,i)=>checks[i].checked)
+        if(!rows.length)throw Error('Vyberte alespoň jeden zápis')
+        return rows
+      }
+      popup('Zápisy na serveru',fine(getBase()+' / '+owner.username+' · verze '+remote.version),
+        fine('Fotografie jsou pouze v telefonu. Výběr ze serveru můžete uložit jako čitelný soubor.'),
+        remote.entries.length?[
+          remote.entries.map((e,i)=>label((e.date||'Bez data')+' · '+e.type+' · '+e.note,checks[i])),
+          btn('Převzít vybrané',()=>preview(selected())),
+          btn('Uložit vybrané do souboru',()=>saveFile('rockfield-vyber.json',JSON.stringify(selected()))),
+          btn('Smazat vybrané ze serveru',()=>erase('/journal',selected(),remote.version))
+        ]:fine('Na serveru zatím nemáte žádné zápisy.'),
+        btn('Zpět do profilu',profile))
+    }
+    async function eraseAll(){
+      const current=validateJournal(await api('/journal',undefined,'GET'))
+      if(!modal.open)return
+      if(!current.entries.length)return toast('Na serveru zatím nemáte žádné zápisy.')
+      erase('/journal',current.entries,current.version)
+    }
+    const installed=globalThis.Rockfield?.version?.()
+    popup('Profil a nastavení',installed&&fine('Android · '+installed+' · Katalog se aktualizuje samostatně. Nové APK instalujete ručně.'),
+      title('Vzhled'),group(['Lesní světlo','Břidlice','Rukavice a slunce'],['light','night','sun'].indexOf(read('theme','light')),i=>{
       save('theme',['light','night','sun'][i]);render();profile()
     }),card(label('Server průvodce',base),
       fine('Adresa včetně https://. Pro emulátor použijte http://10.0.2.2:8787. Místní obsah je oddělený podle serveru.'),
@@ -112,7 +150,8 @@ export function studio({all,find,go,openRoute,render}){
         user=null;profile();render()
         await remote.catch(()=>{})
       }),
-      btn('Smazat deník na serveru',()=>erase('/journal')),btn('Smazat účet',()=>erase('/account'))]:
+      btn('Spravovat zápisy na serveru',manage),
+      btn('Smazat deník na serveru',eraseAll),btn('Smazat účet',()=>erase('/account'))]:
       [fine('Deník je v tomto zařízení. Přihlášení jej neodešle. Účet je volitelný.'),
         label('Jméno · 3–40 znaků, bez diakritiky',username),label('Heslo · alespoň 8 znaků',password),
         row(btn('Přihlásit',()=>login('/login'),'primary'),btn('Založit účet',()=>login('/register')))],

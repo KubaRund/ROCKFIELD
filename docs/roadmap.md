@@ -16,4 +16,4 @@
 
 ## Otevřená rozhodnutí
 
-Před případným vývojem zbývá vybrat první platformu, technologii a poskytovatele map. Android je pracovní návrh pro první zkoušky, možnost iOS zůstává otevřená. Zvlášť se musí rozhodnout o provozu synchronizace, moderaci a licenci projektu. Případná spolupráce s ČHS zůstává pouze námětem.
+Před případným vývojem zbývá vybrat první platformu, technologii a poskytovatele map. Android je pracovní návrh pro první zkoušky, možnost iOS zůstává otevřená. Zvlášť se musí rozhodnout o provozu synchronizace, moderaci. Vlastní kód projektu bude pod MIT; původní dokumentace a návrhy pod CC BY 4.0. Práva k podkladům třetích stran je nadále nutné ověřit. Případná spolupráce s ČHS zůstává pouze námětem.

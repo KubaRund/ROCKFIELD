@@ -27,6 +27,10 @@ Vznikly návrhy obrazovek, sjednocený vizuální styl a výběr variant pro vš
 | [Zdroje a hranice použití](docs/zdroje.md) | Co ověřil pilot a jak zacházet s chybějícími nebo rozpornými údaji |
 | [Další postup](docs/roadmap.md) | Co ověřit před prototypem a o čem teprve rozhodnout |
 
-## Práva k obsahu
+## Licence
 
-Pro dokumentaci a návrhy ROCKFIELD nebyla zvolena otevřená licence. Zveřejněním projektu se neudělují další oprávnění k použití obsahu. Odkazované podklady mají vlastní podmínky.
+- **Vlastní programový kód:** [MIT](LICENSE) (implementace zatím nezačala).
+- **Vlastní dokumentace a vizuální návrhy:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), včetně možnosti komerčního využití při dodržení podmínek licence.
+- **Podklady třetích stran:** jejich původní licence a podmínky se nemění; nejsou součástí tohoto licenčního oprávnění.
+
+Podrobnosti a doporučené uvedení autorství: [Licence dokumentace a návrhů](LICENSE-DOCS.md).

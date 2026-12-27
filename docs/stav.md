@@ -2,6 +2,8 @@
 
 Android, mobilní web, redakce a server se SQLite běží místně. **Katalog zůstává prázdný.** Žádné skutečné skály, cesty, obrázky ani zákresy nebyly převzaty. ČÚZK poskytuje na vyžádání skutečný topografický výřez a výškový model. Nejde o potvrzení přístupu.
 
+[Přejímka sestavení](overeni.md) shrnuje kontroly na Androidu, v prohlížeči a nad místním rozhraním včetně shody souborů APK se zdroji.
+
 ## Jednotlivé volby
 
 Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí konkrétní chování a místo, kde ho lze zkontrolovat. Průchody vyžadující katalog používají výhradně interní testovací vstupy mimo APK a běžný server. Úspěch automatického testu nedokládá pravost lokality. Názvy kontrol bez cesty odkazují na soubory ve složce [tests](../tests) s příponou `.test.mjs`.

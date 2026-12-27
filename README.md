@@ -21,6 +21,7 @@ V kořeni projektu s Node.js 24 spusťte `node server/main.mjs`. Otevřete [prů
 | Zkontrolovat původ, oprávnění a platnost | [Nezávislý registr D05](data-quality/README.md) |
 | Porozumět synchronizaci a uživatelským údajům | [Rozhraní v1](docs/api.md) a [server](docs/server.md) |
 | Rozlišit hotové části od dalších plánů | [Stav funkcí a omezení](docs/stav.md) |
+| Porovnat průběh zkoušek a ověřit konkrétní APK | [Přejímka sestavení a kontrolní součet](docs/overeni.md) |
 
 ## Stav projektu
 

@@ -264,6 +264,123 @@ function fieldDelegation(){
    list(active.map(u=>'<strong>'+e(u.username)+' · '+e(u.areaId)+'</strong>'))+
    form(employees.filter(u=>!active.some(a=>a.username===u.username)),true)+form(active,false))
 }
+function batchFields(defs,areas){
+ if(!own())return ''
+ const fields=defs.filter(d=>d.type!=='scale')
+ const labels=array=>opt({'':'Vyberte…',...Object.fromEntries(array.map(d=>
+   [d.id,d.label+' · '+d.id+' · '+kinds[d.kind]+' · '+fieldTypes[d.type]+(d.unit?' ('+d.unit+')':'')]))})
+ const targets=el=>{
+   const from=fields.find(d=>d.id===el.value)
+   el.form.elements.to.innerHTML=labels(fields.filter(d=>d.kind===from?.kind&&d.id!==from.id))
+ }
+ const load=async form=>{
+   if(!permit())return
+   const values=new FormData(form)
+   const scope={from:values.get('from'),to:values.get('to')}
+   const root=area||values.get('root')
+   if(root)scope.areaId=root
+   const ids=values.get('ids').trim()
+   if(ids)scope.ids=ids.split(/[\s,]+/)
+   if(!scope.ids&&!scope.areaId)throw Error('Zvolte oblast nebo zadejte ID položek.')
+   const view=await api('/definitions/batch/preview',scope)
+   dirty=false
+   const out=$('#batch-rows')
+   if(!view.rows.length){out.innerHTML=empty('V oblasti nejsou žádné vydané položky s původním údajem.');return}
+   for(const input of form.elements)input.disabled=true
+   const restart=()=>{
+     if(!permit())return
+     dirty=false
+     out.replaceChildren()
+     for(const input of form.elements)input.disabled=false
+   }
+   out.innerHTML=btn('Změnit rozsah',restart)+batchInputs(scope,view)
+ }
+ return panel('','<details><summary>Dávkový převod údajů</summary><div class="stack">'+
+   note('Převod vyžaduje dvě ID stejné úrovně. Každý vybraný řádek vytvoří jeden neveřejný návrh.')+
+   '<form class="stack" '+bind(load,'submit')+'><div class="grid">'+
+   '<label>Původní ID dávky<select required name="from" '+bind(targets,'change')+'>'+labels(fields)+'</select></label>'+
+   '<label>Nové ID dávky<select required name="to">'+labels([])+'</select></label></div>'+
+   '<div class="grid"><label>Oblast převodu<select name="root">'+
+   opt(area?{[area]:areas[area]}:{'':'Jen zadaná ID',...areas},area)+'</select></label>'+
+   text('ids','ID položek','text','autocomplete="off"')+'</div>'+
+   empty('Vyberte oblast, zadejte ID oddělená čárkou nebo použijte obojí. Nejvýše 100 položek.')+
+   '<button>Načíst položky dávky</button></form><div id="batch-rows" class="stack"></div></div></details>')
+}
+function batchValue(d,id){
+ const title='Nová hodnota · '+e(id)
+ if(d.type==='choice')return '<label>'+title+'<select name="value">'+
+   opt({'':'Vyberte…',...Object.fromEntries(d.choices.map(v=>[v,v]))})+'</select></label>'
+ if(d.type==='multi')return '<label>'+title+'<textarea name="value" rows="3"></textarea></label>'+
+   empty('Každou volbu na vlastní řádek v ověřeném pořadí.')
+ return text('value',title,d.type==='link'?'url':d.type,d.type==='number'?'min="0" step="any"':'')
+}
+const batchDisplay=(d,value)=>e(JSON.stringify(value))+(d.unit?' '+e(d.unit):'')
+function batchInputs(scope,view){
+ const {from,to,version,rows}=view
+ const describe=d=>'<div class="soft"><strong>'+e(d.label)+'</strong> · '+e(d.id)+' · v'+d.revision+
+   '<p>'+fieldTypes[d.type]+' '+e(d.unit)+' · '+(d.filter?'Lze filtrovat':'Bez filtru')+' · '+e(d.areaId||'Globální')+'</p>'+
+   (d.choices?'<p>'+d.choices.map(e).join(' · ')+'</p>':'')+'</div>'
+ const inputs=rows.map(r=>{
+   const name='<h3>'+e(r.name)+' · '+e(r.id)+' · r'+r.revision+'</h3>'
+   if(r.blocked)return '<div>'+name+note(e(r.conflict))+'</div>'
+   return '<section class="soft stack" data-convert="'+e(r.id)+'">'+name+
+     '<p>Původní hodnota · '+batchDisplay(from,r.before.value)+'</p><small>'+e(r.before.source)+' · '+date(r.before.checkedAt)+'</small>'+
+     '<div class="grid">'+batchValue(to,r.id)+text('source','Citace · '+e(r.id),'text','')+
+     text('checkedAt','Kontrola v UTC · '+e(r.id),'datetime-local','step="0.001"')+
+     text('proof','Doklad · '+e(r.id),'text','autocomplete="off"')+'</div>'+
+     '<label><input type="checkbox" name="verified">Ověřit převod · '+e(r.id)+'</label></section>'
+ }).join('')
+ const invalidate=()=>{dirty=true;$('#batch-result').replaceChildren()}
+ const compare=async f=>{
+   invalidate()
+   const entries=[]
+   for(const section of f.querySelectorAll('[data-convert]')){
+     const get=name=>section.querySelector('[name="'+name+'"]')
+     if(!get('verified').checked)continue
+     const id=section.dataset.convert
+     const raw=get('value').value
+     const value=to.type==='number'?(raw===''?null:Number(raw)):to.type==='multi'?raw.split('\n'):raw
+     const when=get('checkedAt').value
+     entries.push({id,revision:rows.find(r=>r.id===id).revision,verified:true,value,
+       source:get('source').value,proof:get('proof').value,checkedAt:when?new Date(when+'Z').toISOString():null})
+   }
+   if(!entries.length)throw Error('Označte nejméně jeden ověřený řádek.')
+   const proposal={...scope,version,fromRevision:from.revision,toRevision:to.revision,entries}
+   const comparison=await api('/definitions/batch/preview',proposal)
+   const out=$('#batch-result')
+   out.innerHTML=batchConfirmation(proposal,comparison)
+   out.scrollIntoView({block:'start'})
+ }
+ return '<h3>Vydání '+version+' · '+rows.length+' položek</h3><div class="grid">'+describe(from)+describe(to)+'</div>'+
+   note('Zadejte pouze doložené hodnoty v cílových jednotkách. Označením řádku potvrzujete kontrolu hodnoty, celé položky, shodné citace a oprávnění. Převod nic nepřepočítá.')+
+   '<form class="stack" novalidate '+bind(invalidate,'input')+' '+bind(compare,'submit')+'>'+inputs+
+   (rows.some(r=>!r.blocked)?'<button>Porovnat vyplněné řádky</button>':'')+'</form><div id="batch-result"></div>'
+}
+function batchConfirmation(proposal,{rows,from,to,stamp,expires}){
+ const save=f=>{
+   const form=new FormData(f)
+   const selected=form.getAll('selected').map(id=>({id,resolution:form.get('resolution-'+id)||''}))
+   if(!selected.length)throw Error('Vyberte alespoň jeden návrh.')
+   for(const s of selected){
+     if(rows.find(r=>r.id===s.id).losses.length&&!s.resolution.trim())throw Error('Vysvětlete řešení ztrát pro položku '+s.id+'.')
+   }
+   return send('/definitions/batch',{proposal,stamp,confirmed:form.has('confirm'),reason:form.get('reason'),selected},'drafts')
+ }
+ const summary=rows.filter(r=>proposal.entries.some(x=>x.id===r.id)).map(r=>{
+   const header='<h3>'+e(r.name)+' · '+e(r.id)+'</h3>'
+   if(r.conflict)return '<div>'+header+note(e(r.conflict))+'</div>'
+   return '<section class="soft stack">'+header+'<p>'+batchDisplay(from,r.before.value)+' → '+batchDisplay(to,r.after.value)+'</p>'+
+     '<small>'+e(r.after.source)+' · '+date(r.after.checkedAt)+'</small>'+
+     (r.losses.length?r.losses.map(s=>'<p class="warning">'+e(s)+'</p>').join('')+
+       text('resolution-'+e(r.id),'Řešení ztrát · '+e(r.id),'text','maxlength="500"'):empty('Porovnání nezjistilo rozdíly v hodnotě ani v nastavení.'))+
+     '<label><input type="checkbox" name="selected" value="'+e(r.id)+'">Převést · '+e(r.id)+'</label></section>'
+ }).join('')
+ return '<form class="stack" '+bind(save,'submit')+'><h3>Náhled dávky</h3>'+summary+
+   (stamp?empty('Porovnání platí do '+date(expires)+'. Každá úprava hodnot vyžaduje nový náhled.')+
+     text('reason','Důvod dávky','text','required maxlength="500"')+
+     '<label><input type="checkbox" name="confirm" required>Potvrzuji výběr a vyřešení ztrát</label>'+
+     '<button class="primary">Vytvořit vybrané návrhy převodu</button>':note('Opravte označené řádky a porovnejte je znovu.'))+'</form>'
+}
 function definitionsPage(){
  if(!own()&&!state.definitionManager)return note('Pověření ke správě místních polí již neplatí.')
  const defs=(state.definitions||[]).filter(d=>!d.areaId||!area||d.areaId===area)
@@ -311,7 +428,7 @@ function definitionsPage(){
    note('Změny zde nic nezveřejní. Používané definice jsou uzamčené. Pro jiný typ založte nové ID.')+
    list(defs.map(d=>row('<strong>'+e(d.label)+'</strong><br>'+e(d.id)+' · v'+d.revision+' · '+kinds[d.kind]+' · '+fieldTypes[d.type]+'<br>'+e(scopeName(d)),
      own()||d.areaId?btn('Upravit',()=>edit(d))+btn('Vyřadit',()=>retire(d),'danger'):badge('Jen ke čtení')))))+
-   '<div id="definition-form">'+panel('Nová definice',renderForm())+'</div></div>'+fieldDelegation()
+   '<div id="definition-form">'+panel('Nová definice',renderForm())+'</div></div>'+batchFields(defs,areas)+fieldDelegation()
 }
 function additionalFields(i){
  const root=itemArea(i,state.items)
@@ -661,6 +778,7 @@ function drafts(){
  ${d.restore?badge(d.restore.batchId?'Vrácení dávky '+d.restore.batchId:'Obnova archivu')+renewal:''}
  <p>${e(d.reason)}</p>${d.comment?note(e(d.comment)):''}
  ${d.conversion?panel('Převod · '+e(d.conversion.from)+' → '+e(d.conversion.to),
+   (d.conversion.batchId?'<p>Dávka · '+e(d.conversion.batchId)+' · v'+e(d.conversion.version)+'</p>':'')+
    d.conversion.losses.map(s=>note(e(s))).join('')+'<p>'+e(d.conversion.resolution)+'</p>'):''}
  ${current&&current.revision!==d.item.revision&&d.status!=='published'?note('Mezitím se změnila vydaná verze. Porovnejte změny a připravte nový návrh.'):''}
  ${differences(d.before,d.item,current)}

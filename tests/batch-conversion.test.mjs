@@ -1,0 +1,100 @@
+// Synthetic private fixtures only. Chromium uses an isolated context and loopback HTTP.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {resolve} from 'node:path'
+import {createRequire} from 'node:module'
+import {scenario} from './batch-conversion-fixture.mjs'
+import {citation,at,grant} from '../data-quality/tests/fixtures/synthetic.mjs'
+
+const browserOnly={skip:!process.env.RF_PLAYWRIGHT}
+async function browserScenario(t){
+  const {base,owner,a,get}=await scenario(t)
+  const {chromium}=createRequire(import.meta.url)(resolve(process.env.RF_PLAYWRIGHT))
+  const browser=await chromium.launch({executablePath:process.env.RF_CHROME})
+  const page=await browser.newPage()
+  const errors=[]
+  page.setDefaultTimeout(7500)
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort())
+  t.after(async()=>{await browser.close();assert.deepEqual(errors,[])})
+  const field=name=>page.getByLabel(name,{exact:true}).or(page.getByRole('combobox',{name,exact:true}))
+  const click=name=>page.getByRole('button',{name,exact:true}).click()
+  await page.goto(base+'/admin/')
+  await field('Jméno správce').fill('writer')
+  await field('Heslo').fill(owner.password)
+  await field('Jednorázový kód').fill(owner.newOtp())
+  await click('Přihlásit se →')
+  await click('Číselníky')
+  await page.getByText('Dávkový převod údajů',{exact:true}).click()
+  const verify=async id=>{
+    await field('Citace · '+id).fill(citation)
+    await field('Kontrola v UTC · '+id).fill(at.slice(0,16))
+    await field('Doklad · '+id).fill(grant.evidence)
+    await field('Ověřit převod · '+id).check()
+  }
+  return {page,field,click,verify,a,get}
+}
+
+test('editorial form compares the scoped rows, shows losses and stages only the confirmed selection',browserOnly,async t=>{
+  const {page,field,click,verify,a,get}=await browserScenario(t)
+  const from=field('Původní ID dávky')
+  assert.equal(await from.locator('option[value=levels]').count(),0)
+  await from.selectOption('prior')
+  await field('Nové ID dávky').selectOption('next')
+  await field('Oblast převodu').selectOption('a')
+  await click('Načíst položky dávky')
+  await page.getByText(/Cílový údaj je již vyplněný/).waitFor()
+  assert.equal(await field('Nová hodnota · c').inputValue(),'')
+  assert.equal(await field('Doklad · c').inputValue(),'')
+  assert.equal(await field('Ověřit převod · c').isChecked(),false)
+  assert.equal(await field('Ověřit převod · e').count(),0)
+  await field('Nová hodnota · c').selectOption('T-first')
+  await verify('c')
+  await verify('d')
+  await click('Porovnat vyplněné řádky')
+  await page.getByText('Nepřenesená hodnota · T-second',{exact:true}).waitFor()
+  assert.equal(await field('Převést · d').count(),0)
+  await field('Nová hodnota · d').selectOption('T-other')
+  assert.equal(await field('Převést · c').count(),0)
+  await click('Porovnat vyplněné řádky')
+  await field('Převést · d').waitFor()
+  assert.equal(await field('Převést · c').isChecked(),false)
+  await field('Převést · c').check()
+  await field('Důvod dávky').fill('test')
+  await field('Potvrzuji výběr a vyřešení ztrát').check()
+  await click('Vytvořit vybrané návrhy převodu')
+  await page.getByText(/Vysvětlete řešení ztrát/).waitFor()
+  assert.equal((await a('/state')).drafts.filter(d=>d.status==='draft').length,0)
+  await field('Řešení ztrát · c').fill('T-reviewed')
+  await click('Vytvořit vybrané návrhy převodu')
+  await page.getByRole('heading',{name:'Převod · prior → next'}).waitFor()
+  await page.getByText('T-reviewed',{exact:true}).waitFor()
+  const drafts=(await a('/state')).drafts.filter(d=>d.status==='draft')
+  assert.equal(drafts.length,1)
+  assert.equal(drafts[0].item.id,'c')
+  assert.equal(drafts[0].item.attributes[0].value,'T-first')
+  assert.equal((await get('/items/c')).revision,1)
+})
+
+test('explicit IDs and changed units never prefill the new value and accept an exact zero',browserOnly,async t=>{
+  const {page,field,click,verify,a}=await browserScenario(t)
+  await field('Původní ID dávky').selectOption('metres')
+  await field('Nové ID dávky').selectOption('centimetres')
+  await field('ID položek').fill('c')
+  await click('Načíst položky dávky')
+  assert.equal(await field('Nová hodnota · c').inputValue(),'')
+  assert.equal(await field('Nová hodnota · d').count(),0)
+  await field('Nová hodnota · c').fill('0')
+  await verify('c')
+  await click('Porovnat vyplněné řádky')
+  await page.getByText('Změna jednotky · m → cm',{exact:true}).waitFor()
+  await field('Převést · c').check()
+  await field('Řešení ztrát · c').fill('T-reviewed')
+  await field('Důvod dávky').fill('test')
+  await field('Potvrzuji výběr a vyřešení ztrát').check()
+  await click('Vytvořit vybrané návrhy převodu')
+  await page.getByRole('heading',{name:'Převod · metres → centimetres'}).waitFor()
+  const draft=(await a('/state')).drafts.find(d=>d.status==='draft')
+  assert.equal(draft.item.attributes[1].value,0)
+  assert.equal(draft.item.attributes[1].definition.unit,'cm')
+})

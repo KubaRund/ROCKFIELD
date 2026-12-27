@@ -10,10 +10,10 @@ Node 24, SQLite, HTTP v1, webová správa a místní Playwright. Vlastník vyber
 
 ## Kroky
 
-- [ ] V server/batch-conversion.test.mjs ověřit rozsah a vlastníka, nepřenositelné hodnoty, změny jednotek, souběh, opakování, zákaz vedlejších změn a nezávislé vydání. Spustit `node --test server/batch-conversion.test.mjs`, očekávat nedostupné operace.
-- [ ] V server/batch-conversion.mjs zavést náhled i zápis. V server/conversion.mjs sdílet kontrolu hodnot, v server/db.mjs přidat otisky a v server/main.mjs směrování. Prověřit přímo přes HTTP i původní převody a uložit dílčí změnu.
-- [ ] V tests/batch-conversion.test.mjs ověřit skutečné formuláře přes místní prohlížeč, nejprve potvrdit chybějící ovládání. V admin/app.mjs zpřístupnit převody v Číselnících. Zkontrolovat změnu výběru a vazbu na návrhy.
-- [ ] Spustit cílenou sadu včetně tests/field-conversion.test.mjs a tests/local-fields.test.mjs. Zdokumentovat rozsah v docs/davkove-prevody.md a uložit jen související soubory.
+- [x] V server/batch-conversion.test.mjs ověřit rozsah a vlastníka, nepřenositelné hodnoty, změny jednotek, souběh, opakování, zákaz vedlejších změn a nezávislé vydání. Spustit `node --test server/batch-conversion.test.mjs`, očekávat nedostupné operace.
+- [x] V server/batch-conversion.mjs zavést náhled i zápis. V server/conversion.mjs sdílet kontrolu hodnot, v server/db.mjs přidat otisky a v server/main.mjs směrování. Prověřit přímo přes HTTP i původní převody a uložit dílčí změnu.
+- [x] V tests/batch-conversion.test.mjs ověřit skutečné formuláře přes místní prohlížeč, nejprve potvrdit chybějící ovládání. V admin/app.mjs zpřístupnit převody v Číselnících. Zkontrolovat změnu výběru a vazbu na návrhy.
+- [x] Spustit cílenou sadu včetně tests/field-conversion.test.mjs a tests/local-fields.test.mjs. Zdokumentovat rozsah v docs/davkove-prevody.md a uložit jen související soubory.
 
 ## Rizikové vstupy
 

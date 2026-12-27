@@ -591,7 +591,51 @@ function audit(){
  return panel('Protokol vydání a přístupů',controls+empty('Záznamů · '+rows.length)+list(rows.map(a=>row('<code>'+e(a.actor)+' · '+e(a.action)+' · '+e(a.target)+'</code><p>'+e(a.reason)+'</p>',date(a.at)))))
 }
 function offline(){
- return '<div class="stack">'+(can('packages')?packages():'')+panel('Pokrytí offline · verze '+e(state.version),empty('Přehled vydaných položek podle práv k uložení v telefonu. Nezobrazuje soukromé výběry uživatelů.')+
+ function regions(d){
+   if(!d)return ''
+   const modes={text:'Text a pravidla',photos:'Text, pravidla a fotografie',topo:'Text, pravidla, fotografie a topo'}
+   const labels={prepared:'Připraveno',issued:'Vydáno',revoked:'Odvoláno',stale:'Starší verze',blocked:'Pozastaveno'}
+   const areas=scoped().filter(i=>i.kind==='area'&&i.rights.offline)
+   const act=(title,action,edition)=>btn(title,async()=>{
+     const reason=$('#region-reason').value.trim()
+     if(!reason)throw Error('Uveďte důvod změny balíčku.')
+     const body={action,reason,version:d.version}
+     if(edition){
+       if(!confirm(title+' · '+(edition.name||edition.id)+' · v'+edition.version+'?'))return
+       Object.assign(body,{id:edition.id,hash:edition.hash})
+     }else{
+       const areaIds=Array.from(shell.querySelectorAll('input[name="region"]:checked'),x=>x.value)
+       if(!areaIds.length)throw Error('Vyberte alespoň jednu oblast.')
+       const mode=$('#region-mode').value
+       Object.assign(body,{areaIds,withMedia:mode!=='text',withTopo:mode==='topo'})
+     }
+     await send('/packages/regions',body)
+   },action==='revoke'?'danger':'primary')
+   const prepare=d.withdrawn||state.version!==d.version?
+     note('Příprava vyžaduje aktuální přehled a platnou distribuci.'):
+     !areas.length?empty('Ve výběru nejsou vydané oblasti s právem offline.'):
+     '<fieldset><legend>Oblasti pro balíček</legend>'+areas.map(i=>
+       '<label><input type="checkbox" name="region" value="'+e(i.id)+'">'+e(i.name)+' · '+e(i.id)+'</label>').join('')+
+       '</fieldset><label>Obsah balíčku<select id="region-mode">'+opt(modes,'text')+'</select></label>'
+   const history=(d.regions||[]).map(r=>{
+     const mode=r.withTopo?'topo':r.withMedia?'photos':'text'
+     const content=r.name?'<strong>'+e(r.name)+'</strong><br>'+modes[mode]+
+       '<p>Položky · '+e(r.count)+' · Fotografie · '+e(r.photos)+' · Linie · '+e(r.lines)+'</p>'+
+       '<p>Manifest · '+e(r.bytes)+' B · Přílohy · '+e(r.mediaBytes)+' B<br>Další kontrola · '+date(r.reviewAt)+'</p>'+
+       empty('Vynecháno podle výběru vrstev a práv včetně rodičů · položky '+e(r.omitted)+' · fotografie '+e(r.omittedPhotos)):
+       '<code>'+e(r.id)+'</code>'
+     return row(content+'<details><summary>Otisk vydání</summary><code>'+e(r.hash)+'</code></details>',
+       '<div class="stack">'+badge(labels[r.status])+'v'+e(r.version)+' · '+date(r.prepared)+
+       (r.status==='prepared'?act('Vydat výběr','issue',r):'')+
+       (r.status==='revoked'?'':act(r.status==='prepared'?'Zrušit přípravu':'Odvolat vydání','revoke',r))+'</div>')
+   })
+   return panel('Oblastní balíčky · v'+e(d.version),'<div class="stack">'+
+     empty('Sestavení je neveřejné. Před vydáním ověřte rozsah a otisk. Při změně verze sestavte výběr znovu. Mapa není součástí balíčku.')+
+     prepare+'<label>Důvod změny balíčku<input id="region-reason" maxlength="500"></label>'+
+     (!d.withdrawn&&d.version===state.version&&areas.length?act('Sestavit výběr','prepare'):'')+
+     list(history)+'</div>')
+ }
+ return '<div class="stack">'+(can('packages')?packages()+regions(distribution):'')+panel('Pokrytí offline · verze '+e(state.version),empty('Přehled vydaných položek podle práv k uložení v telefonu. Nezobrazuje soukromé výběry uživatelů.')+
  list(scoped().map(i=>row(e(i.name)+'<br><small>Expirace · '+date(i.expiresAt)+'</small>',badge(i.rights.offline?'Právo offline':'Pouze online')+' '+btn('Práva',()=>go('catalog',i))))))+'</div>'
 }
 function packages(){

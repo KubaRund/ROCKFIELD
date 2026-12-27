@@ -4,6 +4,7 @@ import {records,visible,guide,version,validate,recordChanges} from './catalog.mj
 import {checkRelease,digest} from '../data-quality/catalog.mjs'
 import {buildPackage,applyPackage} from '../data-quality/sync.mjs'
 import {reviewedMedia,attachMedia} from './media.mjs'
+import {regionHistory} from './regions.mjs'
 
 // The registry is provisioned out of band. No HTTP handler can create a grant.
 function readGrants(path){
@@ -47,6 +48,7 @@ function snapshot(db,registry,at,incoming=[],author=null){
   for(const entry of incoming)map.set(entry.id,{data:{...entry,revision:entry.revision+1},archived:false})
   const items=[...map.values()].filter(r=>!r.archived).map(r=>candidate(r.data,map))
   const byId=new Map()
+  const approvalsById=new Map()
   const files=new Map()
   const reviews=new Map()
   for(const entry of db.all('SELECT data FROM drafts ORDER BY rowid')){
@@ -54,7 +56,9 @@ function snapshot(db,registry,at,incoming=[],author=null){
     if(d.status==='published')reviews.set(d.item.id,d)
   }
   for(const row of items){
-    const {intakeSha256,media=[],...grant}=grants.get(row.id+':'+digest(row))
+    const approval=grants.get(row.id+':'+digest(row))
+    approvalsById.set(row.id,approval)
+    const {intakeSha256,media=[],...grant}=approval
     const proposal=proposals.get(row.id)
     if(proposal&&intakeSha256!==digest(proposal))throw Error('intake mismatch')
     const d=proposal?{author,item:proposal,reviewer:grant.reviewer}:reviews.get(row.id)
@@ -70,7 +74,7 @@ function snapshot(db,registry,at,incoming=[],author=null){
   }
   const approvals=[...byId.values()]
   checkRelease(items,approvals,{at,use:'online'})
-  return {items,byId,files}
+  return {items,byId,files,approvalsById}
 }
 export function authorizeMedia(db,who,item,registry){
   if(!item?.photos?.length)return
@@ -131,7 +135,7 @@ export function authorizePublication(db,id,registry){
     check(false,422,'Vydání zastaveno. Prověřte externí schválení, citaci, oprávnění a platnost celé sady.')
   }
 }
-function offlinePackage(v,items,byId,at,files=new Map()){
+export function offlinePackage(v,items,byId,at,files=new Map(),withTopo=true){
   const ids=new Set()
   for(const kind of ['area','sector','rock','route']){
     for(const row of items)if(row.kind===kind&&row.rights.offline&&
@@ -147,6 +151,7 @@ function offlinePackage(v,items,byId,at,files=new Map()){
     // D05 protects the text layer. Only independently checked metadata can
     // extend it. Include the exact result in both mobile integrity checks.
     pkg.sync.items=pkg.sync.items.map(x=>attachMedia(x,files.get(x.id),true,ids))
+    if(!withTopo)for(const row of pkg.sync.items)for(const photo of row.photos||[])photo.lines=[]
     const sorted=pkg.sync.items.toSorted((a,b)=>a.id===b.id?0:a.id<b.id?-1:1)
     pkg.manifest.syncHash=digest(pkg.sync)
     pkg.manifest.targetHash=digest({version:v,items:sorted})
@@ -155,20 +160,27 @@ function offlinePackage(v,items,byId,at,files=new Map()){
 }
 const control=db=>db.one('SELECT paused,revoked FROM distribution WHERE singleton=1')
 
+export function currentRelease(db,registry,at){
+  if(control(db).paused)return null
+  try{return snapshot(db,registry,at)}catch{return null}
+}
+
 export function managePackages(db,who,method,b,registry){
   check(who.role==='owner',403)
   const at=new Date().toISOString()
   const v=version(db)
   const paused=!!control(db).paused
-  let pkg
+  let pkg,current
   try{
-    const {items,byId,files}=snapshot(db,registry,at)
+    current=snapshot(db,registry,at)
+    const {items,byId,files}=current
     pkg=offlinePackage(v,items,byId,at,files)
   }catch{ /* Always allow emergency suspension, even with broken grants. */ }
   if(method==='GET'){
     const rows=pkg?.sync.items||[]
     const mediaBytes=rows.reduce((n,r)=>n+(r.photos||[]).reduce((s,p)=>s+p.bytes,0),0)
     return {version:v,paused,withdrawn:paused||!pkg,count:rows.length,mediaBytes,
+      regions:regionHistory(db,v,paused||!pkg?null:current,at),
       bytes:pkg?Buffer.byteLength(JSON.stringify(pkg)):0,
       reviewAt:pkg?.manifest.reviewAt??null,hash:pkg?.manifest.targetHash??null,
       history:db.all('SELECT version,id FROM changes ORDER BY version DESC,id LIMIT 200')}

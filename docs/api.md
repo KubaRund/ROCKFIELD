@@ -1,0 +1,27 @@
+# ROCKFIELD · v1 · integrační rozhraní
+
+Lokální test na http://127.0.0.1:8787, mobilní klient v /, správa v /admin/. Node 24, ES moduly, vestavěná SQLite, bez balíčků. Server server/main.mjs exportuje createServer({dbPath,seed}) vracející http.Server a při přímém spuštění poslouchá na loopback. Staticky pouze explicitní veřejné soubory mobile/ a admin/. Všechny ukázky jsou syntetické DEMO. Seed v mobile/demo.json je pole objektů se shodnými ID pro server i APK, připravuje integrátor. Server načte demo jen při založení ukázkové databáze.
+
+## JSON pod /api/v1
+
+Chyby jsou HTTP 4xx/5xx s {error:string}. Authorization: Bearer, oprávnění správy oddělená od běžného účtu. Nikdy nedávat klíče do URL. Základní těla a odpovědi níže. Změny rozhraní sladit i s testy.
+
+- GET /sync?since=0 → {version:number,items:Item[],deleted:string[]}. Nula vrací úplný veřejný snímek, jinak poslední stav změněných ID a stažení od kurzoru. Při neplatném kurzoru 409. Vydání je atomické.
+- POST /register nebo /login {username,password} → {token,username,role}. POST /logout prázdný objekt. GET /journal → {version,entries:array}. PUT /journal {version,entries} → stejný formát, 409 při konfliktu. DELETE /journal a DELETE /account {password}. Verze roste i po výmazu.
+- POST /reports {itemId,type:"report"|"correction",field,value,reason,source,observedAt} → {id}. Volitelné pole jako prázdný řetězec. Pozorování neovlivní pravidla.
+- POST /polls {title,options:string[],invitees:string[]} → {id}. GET /polls → {polls:[{id,title,options,invitees,owner,votes}]}, votes je objekt uživatelských jmen na vybranou možnost. PUT /polls/:id {vote:string} nebo {invitees:string[]}, DELETE /polls/:id. Soukromé, pouze s účtem.
+- POST /admin/login {username,password,otp} → {token,username,role}. Podrobná rozhraní správy v dokumentaci serveru.
+
+## Item
+
+Povinná pole id, kind (area, sector, rock, route), parentId (null pro oblast), name, source (veřejná citace), rights ({online:boolean,offline:boolean,print:boolean,share:boolean}), demo:true, revision (číslo). ID jsou textová, čísla konečná, čas ISO UTC. Volitelná pole jsou nepřítomná nebo null. Neznámá hodnota neznamená nulu.
+
+- description, access, approach, descent, aliases:string[], orientation, material, height, length, protection, grade, scale, gradeOrder:string[] (jen doložené pořadí), lat, lon, visibility (exact/approximate/hidden), checkedAt, changedAt, expiresAt. Souřadnice jen u skály, stažený obsah smí používat pouze povolené údaje.
+- restrictions:[{text,source,from,until,checkedAt,reviewAt,verified:boolean,conflict:boolean}]. Každá položka patří vlastnímu objektu. Neznámo, rozpor, konec intervalu nebo výpadek vždy zachovají text a „Neověřeno“.
+- photos:[{id,src,author,license,takenAt,alt,rights,lines:[{routeId,points:[[x,y]],verified:boolean}]}] na skále. Souřadnice 0 až 1, src je sanitizovaný datový obrázek PNG nebo JPEG. Výstupy musí respektovat konkrétní práva. Místní ukázka má vlastní ilustraci.
+ 
+## Mobilní rozhraní
+
+ES moduly v mobile/. Integrátor dodá transport.mjs s exporty request(path, {method,body,token}={}) → Promise JSON (path např. /login, body objekt, error.status), setBase(url), getBase(), locate() → Promise<{lat,lon}>, isWifi() → boolean, share(text), saveFile(name,text), printPage(). Android zabalí pouze mobilní soubory. URL serveru je volitelná, web používá vlastní původ.
+
+Integrátor dodá offline.mjs s exporty loadGuide() → {version,items,downloadedAt,changes,online}, refreshGuide() → Promise stejného objektu, offlineView(container,guide,selectedIds,onChange) pro celou kartu Offline včetně vlastní polohy a automatického okruhu, autoDownload(guide) → Promise. changes je string[] popisů, downloadedAt ISO UTC. Mobilní klient volá refreshGuide při startu a při návratu a periodicky, autoDownload po úspěchu. onChange() žádá nové vykreslení. Demo i bez sítě. Tlačítka ke gestům, bezpečný text, žádné externí knihovny ani vykonávání dat.

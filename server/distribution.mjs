@@ -176,9 +176,11 @@ export function managePackages(db,who,method,b,registry){
     const next=b.action==='pause'
     check(next!==paused,409)
     db.run('UPDATE distribution SET paused=? WHERE singleton=1',Number(next))
-    // Both changes invalidate the cursor. A client that polled during the
-    // suspension gets the entire current catalogue on its first delta.
-    recordChanges(db,db.all('SELECT id FROM items').map(x=>x.id))
+    // Suspension changes the release cursor, not the content revisions.
+    // Only clients which actually saw a suspended version need a full set.
+    recordChanges(db,[])
+    if(next)db.run('INSERT INTO package_holds(start) VALUES(?)',version(db))
+    else db.run('UPDATE package_holds SET end=? WHERE end IS NULL',version(db))
   }
   db.audit(who.username,'package:'+b.action,'v'+v,
     [b.reason,pkg?.manifest.targetHash].filter(Boolean).join(' · '))
@@ -209,6 +211,12 @@ export function distribution(db,path,query,registry){
     const row=current.items.find(x=>x.id===path.slice(7))
     check(row,404)
     return attachMedia(row,current.files.get(row.id),false)
+  }
+  const since=Number(query.get('since'))
+  if(Number.isSafeInteger(since)&&since>0&&/^\d+$/.test(query.get('since'))&&
+      db.one('SELECT 1 FROM package_holds WHERE start<=? AND end>?',since,since)){
+    query=new URLSearchParams(query)
+    query.set('since','0')
   }
   const projection=guide(db,path,query)
   const allowed=new Map(current.items.map(x=>[x.id,x]))

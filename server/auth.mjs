@@ -32,7 +32,9 @@ export function verify(db,username,{password,otp},staff) {
       timingSafeEqual(digest(row.username+otp),row.otpHash),401)
     db.run('UPDATE accounts SET otpHash=NULL,otpUntil=NULL WHERE username=?',username)
   }
-  return {username,role:row.role,areaId:row.areaId}
+  const identity={username,role:row.role,areaId:row.areaId}
+  if(staff)identity.expiresAt=db.one('SELECT expiresAt FROM role_limits WHERE username=?',username)?.expiresAt??null
+  return identity
 }
 export function login(db,b,staff,register) {
   if(register)account(db,b.username,b.password)

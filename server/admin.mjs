@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto'
-import {check,text,object} from './db.mjs'
-import {digest,verify,staffScope} from './auth.mjs'
+import {check,text,object,now} from './db.mjs'
+import {digest,verify,staffScope,activeRole} from './auth.mjs'
+import {instant} from '../data-quality/time.mjs'
 import {area,records,visible,validate,validId,version,recordChanges} from './catalog.mjs'
 import {exportText,selection} from './review.mjs'
 
@@ -32,7 +33,7 @@ export function administration(db,who,method,path,b,test) {
       reports:canModerate.includes(role)?rows(db,'SELECT data FROM reports ORDER BY rowid DESC')
         .filter(r=>inScope(map.get(r.itemId)?.data)):[],
       audit:owner?db.all('SELECT * FROM events ORDER BY id DESC'):[],
-      users:owner?db.all("SELECT username,role,areaId FROM accounts WHERE role!='user'"):[]
+      users:owner?db.all("SELECT username,role,areaId,expiresAt FROM accounts LEFT JOIN role_limits USING(username) WHERE role!='user'"):[]
     }
   }
   if(path==='/roles'&&post) {
@@ -40,12 +41,18 @@ export function administration(db,who,method,path,b,test) {
     validReason()
     check(text(b.username,40)&&db.one("SELECT 1 FROM accounts WHERE username=? AND role!='user'",b.username),404)
     staffScope(b.role,b.areaId??null)
+    if(b.expiresAt!=null) {
+      check(!['owner','disabled'].includes(b.role))
+      try {check(instant(b.expiresAt)>Date.now())}catch{check(false,422,'Zvolte budoucí okamžik v UTC')}
+    }
     if(!['disabled','owner'].includes(b.role))check(map.get(b.areaId)?.data.kind==='area')
     verify(db,username,b,true)
     db.run('UPDATE accounts SET role=?,areaId=?,otpHash=NULL,otpUntil=NULL WHERE username=?',
       b.role,b.role==='disabled'?null:b.areaId,b.username)
     db.run('DELETE FROM sessions WHERE username=?',b.username)
-    audit('role:'+b.role,b.username,b.reason)
+    db.run('DELETE FROM role_limits WHERE username=?',b.username)
+    if(b.expiresAt)db.run('INSERT INTO role_limits VALUES(?,?)',b.username,b.expiresAt)
+    audit('role:'+b.role,b.username,[b.reason,b.areaId,b.expiresAt].filter(Boolean).join(' · '))
     return ok
   }
   function draft(item) {
@@ -125,7 +132,7 @@ export function administration(db,who,method,path,b,test) {
       requireRole(canPublish)
       check(d.status==='approved'&&d.author!==d.reviewer,409)
       const reviewer=db.one('SELECT role,areaId FROM accounts WHERE username=?',d.reviewer)
-      check(reviewer&&canReview.includes(reviewer.role)&&
+      check(reviewer&&activeRole(db,d.reviewer)&&canReview.includes(reviewer.role)&&
         (reviewer.role==='owner'||reviewer.areaId===area(d.item,map)),403)
       validate(d.item,map,test)
       const {fields,entry}=selection(d,b.fields,true)
@@ -176,10 +183,13 @@ export function administration(db,who,method,path,b,test) {
     check(row,403)
     const report=JSON.parse(row.data)
     check(inScope(map.get(report.itemId)?.data),403)
+    const revision=report.revision??0
+    check((b.revision??0)===revision,409)
     check(['new','assigned','waiting','forwarded','resolved','rejected'].includes(b.status))
     check(typeof b.comment==='string'&&b.comment.length<=2000&&(b.status!=='rejected'||text(b.comment)))
-    db.run('UPDATE reports SET data=? WHERE id=?',JSON.stringify({...report,status:b.status,comment:b.comment}),report.id)
-    audit('moderate:'+b.status,report.id)
+    const updated={...report,status:b.status,comment:b.comment,revision:revision+1,affectedBy:username,updatedAt:now()}
+    db.run('UPDATE reports SET data=? WHERE id=?',JSON.stringify(updated),report.id)
+    audit('moderate:'+b.status,report.id,report.status+' → '+b.status+' · '+updated.revision)
     return ok
   }
   check(false,404)

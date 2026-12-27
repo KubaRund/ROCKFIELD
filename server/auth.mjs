@@ -3,6 +3,10 @@ import {check} from './db.mjs'
 
 export const digest=value=>createHash('sha256').update(value).digest()
 export const roles=['owner','editor','reviewer','publisher','moderator','disabled']
+export function activeRole(db,username) {
+  const limit=db.one('SELECT expiresAt FROM role_limits WHERE username=?',username)
+  return !limit||Date.parse(limit.expiresAt)>Date.now()
+}
 export function staffScope(role,areaId) {
   check(roles.includes(role) && (role==='owner'? areaId===null :
     role==='disabled'||(typeof areaId==='string' && /^[a-zA-Z0-9_-]{1,80}$/.test(areaId))))
@@ -22,7 +26,7 @@ export function verify(db,username,{password,otp},staff) {
   const row=db.one('SELECT * FROM accounts WHERE username=?',username)
   const candidate=scryptSync(password,row?.salt||'empty',64)
   check(row && timingSafeEqual(row.hash,candidate) && row.role!=='disabled' &&
-    (row.role!=='user')===staff,401)
+    (row.role!=='user')===staff&&activeRole(db,username),401)
   if(staff) {
     check(typeof otp==='string' && /^[0-9]{6}$/.test(otp) && row.otpUntil>Date.now() &&
       timingSafeEqual(digest(row.username+otp),row.otpHash),401)
@@ -46,7 +50,7 @@ export function authorize(db,header,staff) {
   const id=digest(header.slice(7))
   const row=db.one(`SELECT a.username,a.role,a.areaId FROM sessions s JOIN accounts a ON a.username=s.username
     WHERE s.id=? AND s.idle>? AND s.expires>?`,id,Date.now(),Date.now())
-  check(row && row.role!=='disabled',401)
+  check(row && row.role!=='disabled'&&activeRole(db,row.username),401)
   check(staff===(row.role!=='user'),403)
   db.run('UPDATE sessions SET idle=? WHERE id=?',Date.now()+(staff?15:1440)*60000,id)
   return {...row,id}

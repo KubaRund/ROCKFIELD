@@ -4,10 +4,10 @@ import { instant, assessRestrictions } from './time.mjs'
 const channels = ['online', 'offline', 'print', 'share']
 const kinds = ['area', 'sector', 'rock', 'route']
 const labels = ['name', 'source', 'description', 'access', 'approach', 'descent',
-  'orientation', 'material', 'protection', 'grade', 'scale']
+  'orientation', 'material', 'protection', 'grade', 'scale','surface','terrain','routeType']
 const fields = [...labels, 'id', 'kind', 'parentId', 'rights', 'demo', 'verified', 'revision', 'aliases',
   'height', 'length', 'gradeOrder', 'lat', 'lon', 'visibility', 'checkedAt', 'changedAt',
-  'expiresAt', 'restrictions', 'photos']
+  'expiresAt', 'restrictions', 'photos','width','inclination','order']
 
 // Exact JSON representation, including field order. The registry must be trusted separately.
 export function digest(data) {
@@ -27,7 +27,8 @@ const text = v => typeof v === 'string' && v.trim().length > 0 && !/[\u0000-\u00
 const validList = a => Array.isArray(a) && a.every(text) && new Set(a).size === a.length
 
 function checkRights(rights) {
-  shape(rights, channels)
+  shape(rights, [...channels,'export'])
+  requireValid(!Object.hasOwn(rights,'export') || typeof rights.export === 'boolean', 'export rights')
   requireValid(channels.every(key => typeof rights[key] === 'boolean'), 'incomplete rights')
 }
 
@@ -54,7 +55,9 @@ function checkItem(item, time) {
   checkRights(item.rights)
   requireValid(item.rights.online, 'public rights required')
   for (const key of labels) if (item[key] != null) requireValid(text(item[key]), 'invalid text')
-  for (const key of ['height', 'length'])
+  if (item.order != null) requireValid(Number.isSafeInteger(item.order) && item.order >= 0, 'order')
+  if (item.inclination != null) requireValid(Number.isFinite(item.inclination) && Math.abs(item.inclination)<=180, 'angle')
+  for (const key of ['height', 'length','width'])
     if (item[key] != null) requireValid(Number.isFinite(item[key]) && item[key] > 0, 'invalid measurement')
   if (item.aliases != null) requireValid(validList(item.aliases), 'aliases')
   if (item.gradeOrder != null)
@@ -132,6 +135,7 @@ export function checkRelease(items, approvals, { at, use }) {
     while (area.parentId != null) area = rows.get(area.parentId)
     requireValid(area.id === grant.scope, 'approval scope')
     requireValid(row.rights[use] && channels.every(k => !row.rights[k] || grant.rights[k]), 'rights denied')
+    requireValid(!row.rights.export || grant.rights.export === true, 'export denied')
     requireValid(instant(row.checkedAt) <= time && time < instant(row.expiresAt), 'item expired')
     next = Math.min(next, instant(grant.until), instant(row.expiresAt))
     const result = assessRestrictions(row.restrictions, at)

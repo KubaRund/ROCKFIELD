@@ -5,7 +5,7 @@ import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
-import {authorizePublication,distribution} from './distribution.mjs'
+import {authorizePublication,authorizeTransfer,capabilities,distribution} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
 const maxBytes=10*1024*1024
@@ -56,11 +56,11 @@ function route(db,req,url,b,test,registry,restricted) {
   }
   if(staff){
     if(restricted){
-      check(!['/import','/export'].includes(path),403,'Dávkové přenosy nejsou povoleny.')
+      if(['/import','/export'].includes(path))authorizeTransfer(db,who,path,b,registry)
       if(path==='/drafts')check(!b.item?.photos?.length,403,'Přílohy a topo nejsou povoleny.')
     }
     const result=administration(db,who,method,path,b,test)
-    if(path==='/state')result.restricted=restricted
+    if(path==='/state')Object.assign(result,{restricted,capabilities:capabilities(who,registry,restricted)})
     const publish=path.match(/^\/drafts\/([a-f0-9-]+)\/publish$/)
     if(restricted&&publish)authorizePublication(db,publish[1],registry)
     return result

@@ -1,7 +1,7 @@
 import {readFileSync,statSync} from 'node:fs'
 import {check} from './db.mjs'
-import {records,visible,guide,version} from './catalog.mjs'
-import {checkRelease} from '../data-quality/catalog.mjs'
+import {records,visible,guide,version,validate} from './catalog.mjs'
+import {checkRelease,digest} from '../data-quality/catalog.mjs'
 import {buildPackage,applyPackage} from '../data-quality/sync.mjs'
 
 // The registry is provisioned out of band. No HTTP handler can create a grant.
@@ -9,8 +9,20 @@ function readGrants(path){
   if(!path)return []
   if(statSync(path).size>8*1024*1024)throw Error('registry size')
   const rows=JSON.parse(readFileSync(path,'utf8'))
-  if(!Array.isArray(rows)||new Set(rows.map(g=>g.id)).size!==rows.length)throw Error('invalid registry')
+  // Concurrent live and pending revisions are allowed, never duplicate approvals.
+  if(!Array.isArray(rows)||new Set(rows.map(g=>g.id+':'+g.sha256)).size!==rows.length)throw Error('invalid registry')
   return rows
+}
+export function capabilities(who,registry,restricted){
+  const owner=who.role==='owner'
+  let grants=[]
+  try{grants=readGrants(registry).filter(g=>g.approved===true&&g.authentic===true&&
+    Date.parse(g.from)<=Date.now()&&Date.now()<Date.parse(g.until))}catch{}
+  return {
+    import:owner&&(!restricted||grants.some(g=>!!g.intakeSha256)),
+    export:owner&&(!restricted||grants.some(g=>g.rights?.export===true)),
+    media:!restricted,packages:owner&&restricted
+  }
 }
 export function candidate(item,map){
   const copy=visible(item,map)
@@ -20,26 +32,57 @@ export function candidate(item,map){
   }
   return copy
 }
-function snapshot(db,registry,at){
+function snapshot(db,registry,at,incoming=[],author=null){
   const map=records(db)
+  const proposals=new Map()
+  for(const entry of incoming){
+    validate(entry,map,false)
+    if(proposals.has(entry.id))throw Error('duplicate proposal')
+    proposals.set(entry.id,entry)
+  }
+  for(const entry of incoming)map.set(entry.id,{data:{...entry,revision:entry.revision+1},archived:false})
   const items=[...map.values()].filter(r=>!r.archived).map(r=>candidate(r.data,map))
-  const grants=readGrants(registry)
-  const byId=new Map(grants.map(g=>[g.id,g]))
-  const approvals=items.map(x=>byId.get(x.id))
+  const grants=new Map(readGrants(registry).map(g=>[g.id+':'+g.sha256,g]))
+  const byId=new Map()
   const reviews=new Map()
   for(const entry of db.all('SELECT data FROM drafts ORDER BY rowid')){
     const d=JSON.parse(entry.data)
     if(d.status==='published')reviews.set(d.item.id,d)
   }
   for(const row of items){
-    const grant=byId.get(row.id)
-    const d=reviews.get(row.id)
+    const {intakeSha256,...grant}=grants.get(row.id+':'+digest(row))
+    const proposal=proposals.get(row.id)
+    if(proposal&&intakeSha256!==digest(proposal))throw Error('intake mismatch')
+    const d=proposal?{author,item:proposal,reviewer:grant.reviewer}:reviews.get(row.id)
     if(!grant||!d||d.item.revision+1!==row.revision||grant.reviewer!==d.reviewer||
       d.author===grant.reviewer||grant.evidence!==map.get(row.id).data.proof||
       Date.parse(grant.until)<Date.parse(row.expiresAt))throw Error('insufficient coverage')
+    byId.set(row.id,grant)
   }
+  const approvals=[...byId.values()]
   checkRelease(items,approvals,{at,use:'online'})
   return {items,approvals,byId}
+}
+export function authorizeTransfer(db,who,path,b,registry){
+  check(who.role==='owner',403)
+  if(path==='/import')check(Buffer.byteLength(JSON.stringify(b))<=1048576,413)
+  try{
+    const grants=readGrants(registry)
+    if(path==='/import'){
+      if(!Array.isArray(b.items)||!b.items.length||b.items.length>100||
+          b.items.some(x=>x.photos?.length)||!grants.some(g=>g.intakeSha256))throw Error('no intake')
+      const current=records(db)
+      for(const row of b.items){
+        const before=current.get(row.id)
+        if(before&&(before.archived||before.data.photos?.length||before.data.parentId!==row.parentId))
+          throw Error('import scope')
+      }
+      snapshot(db,registry,new Date().toISOString(),b.items,who.username)
+    }else{
+      const {items}=snapshot(db,registry,new Date().toISOString())
+      if(!items.some(x=>x.rights.export===true))throw Error('no export')
+    }
+  }catch{check(false,403,'Přenos vyžaduje samostatné schválení každého vstupu a výstupu v registru.')}
 }
 // Called inside the same transaction as the proposed write and its audit.
 export function authorizePublication(db,id,registry){

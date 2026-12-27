@@ -87,8 +87,13 @@ export function redactMedia(db,state,registry){
   try{allowed=snapshot(db,registry,at).files}catch{allowed=new Map()}
   for(const item of state.items)if(!allowed.has(item.id))delete item.photos
   for(const item of state.archived)delete item.photos
+  const live=new Map(state.items.map(x=>[x.id,x]))
   for(const d of state.drafts){
-    if(d.before)delete d.before.photos
+    if(d.before){
+      delete d.before.photos
+      const current=live.get(d.before.id)
+      if(current?.revision===d.before.revision&&current.photos)d.before.photos=current.photos
+    }
     if(!d.item.photos?.length)continue
     if(d.status==='published'){delete d.item.photos;continue}
     try{snapshot(db,registry,at,[d.item],d.author)}catch{delete d.item.photos}

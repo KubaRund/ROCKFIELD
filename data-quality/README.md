@@ -26,9 +26,9 @@ Poslední tři operace vyžadují soubor schválení pro celý cílový stav a k
 
 ## Původ a oprávnění
 
-[Validátor](catalog.mjs) kontroluje veřejnou textovou část Item v1. Každý záznam má `id, kind, parentId, name, revision, source, rights, checkedAt, demo:false, verified:true`. Neveřejný doklad `proof` zůstává u správce, jeho referenci nese pouze `evidence` v registru. Nelze přidávat soukromá pole. Fotografie a topa jsou v tomto profilu zablokované i s textovou licencí. Neznámé hodnoty ponechte jako `null` nebo vynechte. Souřadnice lze doložit pouze v páru u skály s výslovnou viditelností. Stupeň se nepřevádí, pořadí vyžaduje stupnici.
+[Validátor](catalog.mjs) kontroluje veřejnou textovou část Item v1. Každý záznam má `id, kind, parentId, name, revision, source, rights, checkedAt, demo:false, verified:true`. Neveřejný doklad `proof` zůstává u správce, jeho referenci nese pouze `evidence` v registru. Nelze přidávat soukromá pole. Samostatný textový profil nepřijímá fotografie ani topo. [Server](../docs/server.md) ověřuje snímky a linie samostatně, před připojením k již ověřenému textu. Textová licence sama k přenosu obrazu nestačí. Neznámé hodnoty ponechte jako `null` nebo vynechte. Souřadnice lze doložit pouze v páru u skály s výslovnou viditelností. Stupeň se nepřevádí, pořadí vyžaduje stupnici.
 
-Registr je pole objektů, jedno schválení na každou konkrétní verzi položky. Schválení pokrývá všechna její pole včetně omezení jedním zdrojem. Smíšený původ vyžaduje samostatnou kontrolu mimo tento profil.
+Registr CLI je pole objektů, jedno schválení na každou konkrétní verzi položky. [Rozšíření registru serveru](../docs/server.md#samostatné-schválení-příjmu-a-výdeje) s dalšími revizemi, `intakeSha256` a `media` zpracovává pouze server, který do kontroly D05 předává jen příslušná textová schválení. Schválení pokrývá všechna její pole včetně omezení jedním zdrojem. Smíšený původ vyžaduje samostatnou kontrolu mimo tento profil.
 
 | Pole registru | Význam |
 |---|---|
@@ -36,7 +36,7 @@ Registr je pole objektů, jedno schválení na každou konkrétní verzi položk
 | `source, sourceVersion, locator` | Shodná veřejná citace, verze zdroje a konkrétní místo v podkladu. |
 | `authentic, approved, reviewer, checkedAt` | Dvě výslovná potvrzení `true`, identifikátor nezávislého kontrolora a čas prověření dané verze. Nesmí předcházet kontrole položky nebo pravidla. |
 | `holder, license, evidence, from, until` | Držitel, podporované označení práv, interní odkaz na doklad a časové okno interního schválení. |
-| `rights` | Čtyři výslovné logické příznaky. Položka nesmí nabídnout více práv, než je schváleno. Po stažení či odvolání oprávnění odeberte schválení. |
+| `rights` | Čtyři výslovné logické příznaky. Pro textový export navíc volitelné logické pole `export` u záznamu i schválení. Položka nesmí nabídnout více práv, než je schváleno. Po stažení či odvolání oprávnění odeberte schválení. |
 | `creator, title, sourceUrl, changes` | Pro CC BY povinný autor, název, veřejná HTTPS adresa a označení úprav včetně sdělení o nezměněném obsahu. |
 
 V citaci `source` oddělte jednotlivé údaje řetězcem ` · `. Pro [CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/) nástroj vyžaduje označení a držitele pro dohledatelnost. Pro [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/deed.cs) navíc vyžaduje čtyři údaje z posledního řádku a `https://creativecommons.org/licenses/by/4.0/`. Další podmínky, pravost obsahu, identitu kontrolora a oprávnění musí posoudit člověk. Nástroj nevytváří schválení z dodaných dat a neověřuje pravdivost dokladů. Jiné licence zatím nepřijímá.

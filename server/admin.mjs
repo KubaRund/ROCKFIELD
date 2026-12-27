@@ -4,6 +4,7 @@ import {digest,verify,staffScope,activeRole} from './auth.mjs'
 import {instant} from '../data-quality/time.mjs'
 import {area,records,visible,validate,validId,version,recordChanges} from './catalog.mjs'
 import {exportText,selection} from './review.mjs'
+import {restore,reproof} from './restore.mjs'
 
 const canEdit=['owner','editor','reviewer']
 const canReview=['owner','reviewer','publisher']
@@ -22,12 +23,17 @@ export function administration(db,who,method,path,b,test) {
   const post=method==='POST'
   const taskScope=task=>owner||(task.assignee===username&&inScope(map.get(task.itemId)?.data))
   const ok={ok:true}
+  if(post&&(path==='/restore/preview'||path==='/restore')){
+    requireRole(canEdit)
+    return restore(db,who,map,inScope,b,path==='/restore/preview')
+  }
   if(path==='/export'&&post)return exportText(db,who,map,b)
   if(path==='/state'&&method==='GET') {
     const entries=[...map.values()].filter(r=>inScope(r.data))
     const restricted=role==='moderator'
     return {
       version:version(db),
+      batches:owner?db.all('SELECT batch FROM imports ORDER BY rowid DESC').map(x=>x.batch):[],
       tasks:rows(db,'SELECT data FROM tasks ORDER BY rowid DESC').filter(taskScope),
       items:entries.filter(r=>!r.archived).map(r=>restricted?visible(r.data,map):r.data),
       archived:restricted?[]:entries.filter(r=>r.archived).map(r=>r.data),
@@ -136,7 +142,7 @@ export function administration(db,who,method,path,b,test) {
     audit('import',b.batchId,b.reason)
     return {...ok,ids}
   }
-  const route=path.match(/^\/drafts\/([a-f0-9-]+)(?:\/(submit|approve|return|publish))?$/)
+  const route=path.match(/^\/drafts\/([a-f0-9-]+)(?:\/(submit|approve|return|publish|reproof))?$/)
   if(route) {
     check(role!=='moderator',403)
     const [,id,action]=route
@@ -152,7 +158,12 @@ export function administration(db,who,method,path,b,test) {
       return ok
     }
     check(post,404)
-    if(action==='submit') {
+    if(action!=='reproof')check(!d.restore?.pending,409,'Obnova vyžaduje nové doložení práv.')
+    if(action==='reproof'){
+      requireRole(canEdit)
+      check(username===d.author,403)
+      reproof(d,b,map,test)
+    }else if(action==='submit') {
       requireRole(canEdit)
       check(username===d.author,403)
       check(d.status==='draft',409)
@@ -210,7 +221,7 @@ export function administration(db,who,method,path,b,test) {
     for(const id of hidden) {
       const item=map.get(id).data
       // Suspension invalidates previous drafts, proofs and image associations.
-      const copy={...item,revision:item.revision+1,rights:{...item.rights,online:false,offline:false}}
+      const copy={...item,revision:item.revision+1,rights:{online:false,offline:false,print:false,share:false,export:false}}
       delete copy.photos
       delete copy.proof
       delete copy.verified

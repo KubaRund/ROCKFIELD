@@ -37,7 +37,7 @@ if(!existsSync(key)){
   run(j('keytool'),'-genkeypair','-keystore',key,'-alias','test','-keyalg','RSA','-keysize','3072',
     '-validity','3650','-storepass:file',pw,'-dname','CN=ROCKFIELD local test')
 }
-const out='build/ROCKFIELD-0.2.0.apk'
+const out='build/ROCKFIELD-0.3.0.apk'
 run(j('java'),'-jar',tool('lib/apksigner.jar'),'sign','--ks',key,'--ks-pass','file:'+pw,'--out',out,aligned)
 verifyContents(execFileSync(j('jar'),['tf',out],{encoding:'utf8'}).trim().split(/\r?\n/))
 run(process.execPath,'--test','tests/apk.mjs')

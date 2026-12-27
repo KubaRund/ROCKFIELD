@@ -110,6 +110,9 @@ export function editCollections(db,who,method,b,registry){
   check(b.version===v,409)
   const last=id?db.one('SELECT * FROM collection_revisions WHERE id=? ORDER BY revision DESC LIMIT 1',id):null
   check(id?last?.revision===revision:revision===0,409)
+  // Bind new-collection previews to the next sequence number as well, so a
+  // retried publish cannot allocate a second ID after a dropped response.
+  const key=id||db.one('SELECT COALESCE(MAX(id),0)+1 AS id FROM collection_revisions').id
   if(action!=='preview')check(text(reason,500),422,'Uveďte důvod změny kolekce.')
   let ids=[],approvalHash=null
   if(action==='revoke'){
@@ -120,13 +123,12 @@ export function editCollections(db,who,method,b,registry){
     check(current,422,'Platné schválení není dostupné.')
     ids=evaluate(current,selection)
     approvalHash=current.approvalHash
-    const hash=digest({id,revision,version:v,selection,ids,approvalHash})
+    const hash=digest({id,key,revision,version:v,selection,ids,approvalHash})
     if(action==='preview')return {ids,hash,...difference(last?JSON.parse(last.ids):[],ids)}
     check(ids.length,422,'Prázdnou kolekci nelze vydat.')
     check(hash===b.hash,409,'Podklady nebo výběr se změnily. Zopakujte náhled.')
   }
   // HTTP routing holds one BEGIN IMMEDIATE transaction for revision and audit.
-  const key=id||db.one('SELECT COALESCE(MAX(id),0)+1 AS id FROM collection_revisions').id
   db.run('INSERT INTO collection_revisions VALUES(?,?,?,?,?,?)',
     key,revision+1,v,action==='revoke'?null:JSON.stringify(selection),JSON.stringify(ids),approvalHash)
   db.audit(who.username,'collection:'+action,String(key),

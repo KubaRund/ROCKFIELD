@@ -85,6 +85,13 @@ export function distribution(db,path,query,registry){
   }
   const projection=guide(db,path,query)
   const allowed=new Map(current.items.map(x=>[x.id,x]))
+  const offline=offlinePackage(v,current.items,current.byId,at)
+  // The phone holds unchanged records already. Send only reconstruction order
+  // and presence of the optional empty photos array, authenticated by syncHash.
+  if(query.get('compact')==='1'){
+    offline.order=offline.sync.items.map(x=>[x.id,Object.hasOwn(x,'photos')])
+    delete offline.sync
+  }
   return {...projection,items:projection.items.map(x=>allowed.get(x.id)),
-    offline:offlinePackage(v,current.items,current.byId,at)}
+    offline}
 }

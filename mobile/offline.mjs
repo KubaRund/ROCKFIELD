@@ -73,7 +73,8 @@ export function permitted(snapshot,staging=false){
     })
     return row
   })
-  return {...snapshot,online:false,items,packs,changes:[]}
+  const expired=snapshot.reviewAt && Date.parse(snapshot.reviewAt)<=Date.now()
+  return {...snapshot,online:false,items,packs,changes:[],expired:!!expired}
 }
 export function disconnect(){
   guide=permitted(guide)
@@ -112,8 +113,15 @@ async function disk(value){
   }finally{db.close()}
 }
 export async function verifyOffline(snapshot,pkg){
-  const {manifest:m,sync}=pkg
+  const {manifest:m}=pkg
+  const index=new Map(snapshot.items.map(x=>[x.id,x]))
   const fail=()=>{throw Error('Neshoda offline vydání. Kopie byla pozastavena.')}
+  const sync=pkg.sync||{version:snapshot.version,items:pkg.order.map(([id,hasPhotos])=>{
+    if(!index.has(id))fail()
+    const row={...index.get(id)}
+    if(!hasPhotos)delete row.photos
+    return row
+  }),deleted:[]}
   if(m?.schema!==1||m.use!=='offline'||sync.version!==snapshot.version||
       m.baseVersion!==0||sync.deleted.length||!Number.isFinite(Date.parse(m.generatedAt))||
       Date.parse(m.generatedAt)>Date.now()+60000||
@@ -126,7 +134,7 @@ export async function verifyOffline(snapshot,pkg){
   if(m.syncHash!==await hash(sync)||m.targetHash!==await hash({version:sync.version,items:sorted}))fail()
   const expected=permitted(snapshot).items
   if(expected.length!==sync.items.length||snapshot.items.some(x=>x.photos?.length))fail()
-  const index=new Map(snapshot.items.map(x=>[x.id,x]))
+  if(new Set(sync.items.map(x=>x.id)).size!==sync.items.length)fail()
   for(const row of sync.items){
     const r={...index.get(row.id)}
     if(!('photos' in row)&&r.photos?.length===0)delete r.photos
@@ -147,7 +155,7 @@ async function refresh(){
   let next
   try{
     const since=guide.online&&!guide.withdrawn?guide.version:0
-    const delta=await request('/sync?since='+since+'&lite=1')
+    const delta=await request('/sync?since='+since+'&lite=1&compact=1')
     next=merge(since&&!delta.withdrawn?guide:blank(),delta)
     next.withdrawn=!!delta.withdrawn
     next.redraw=delta.items.length>0||delta.deleted.length>0
@@ -279,7 +287,8 @@ export function offlineView(container,snapshot,selectedIds,onChange){
   const ids=new Set(local.items.filter(x=>x.kind==='route'&&selectedIds.includes(x.id)).map(x=>x.parentId))
   const selection=rocks.filter(x=>ids.has(x.id)||selectedIds.includes(x.id))
   const size=selection.reduce((n,x)=>n+(Object.hasOwn(local.packs,x.id)?0:packageSize(x)),0)
-  const status=node('p',lastError || (snapshot.online?'Připojeno':'Bez spojení · omezení neověřena'))
+  const status=node('p',lastError || (snapshot.online?'Připojeno':local.expired?
+    'Termín kontroly uplynul · omezení neověřena':'Bez spojení · omezení neověřena'))
   status.setAttribute('role','status')
   const mb=n=>(n/1048576).toLocaleString('cs',{maximumFractionDigits:3})+' MB'
   const test=button('Vyzkoušet bez sítě',async()=>{

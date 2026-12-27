@@ -13,7 +13,10 @@ export function getBase(){
 }
 export function setBase(value){
   const next = value.trim() ? normalizeUrl(value) : ''
-  if(!native && next && next!==location.origin) throw Error('Web používá server, ze kterého jste jej otevřeli.')
+  if(!native){
+    if(next && next!==location.origin)throw Error('Web používá server, ze kterého jste jej otevřeli.')
+    return
+  }
   if(next!==getBase()){
     localStorage.setItem('rf.endpoint',next)
     native.restart()

@@ -52,3 +52,10 @@ test('offline panel is available without an account or catalogue',()=>{
   assert.equal(typeof offline.offlineView,'function')
   assert.deepEqual(offline.loadGuide().items,[])
 })
+
+test('web cannot change origin or restart a missing native bridge',()=>{
+  globalThis.location={origin:'http://127.0.0.1:8787'}
+  assert.doesNotThrow(()=>transport.setBase(''))
+  assert.throws(()=>transport.setBase('https://example.org'))
+  delete globalThis.location
+})

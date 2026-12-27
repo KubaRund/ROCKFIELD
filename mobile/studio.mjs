@@ -45,8 +45,9 @@ export function studio({all,find,go,openRoute,render}){
     }),card(label('Server průvodce',base),
       fine('Adresa včetně https://. Pro emulátor použijte http://10.0.2.2:8787. Místní obsah je oddělený podle serveru.'),
       btn('Použít server',async()=>{
-      user=null
+      const previous=getBase()
       setBase(base.value.trim())
+      if(getBase()!==previous)user=null
       close()
       render()
     })),user?[title(user.username),fine('Synchronizace jen po výběru a potvrzení.'),btn('Synchronizace deníku',syncDialog,'primary'),

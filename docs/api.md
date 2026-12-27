@@ -7,6 +7,8 @@ Lokální test na http://127.0.0.1:8787, mobilní klient v /, správa v /admin/.
 Chyby jsou HTTP 4xx/5xx s {error:string}. Authorization: Bearer, oprávnění správy oddělená od běžného účtu. Nikdy nedávat klíče do URL. Základní těla a odpovědi níže. Změny rozhraní sladit i s testy.
 
 - GET /sync?since=0 → {version:number,items:Item[],deleted:string[]}. Nula vrací úplný veřejný snímek, jinak poslední stav změněných ID a stažení od kurzoru. Při neplatném kurzoru 409. Vydání je atomické.
+- V běžném režimu přibývá objekt offline s manifestem a schválenou podmnožinou podle [D05](../data-quality/README.md). Telefon používá `&lite=1&compact=1`. Místo opakování nezměněných textů dostane seznam ID s příznakem přítomnosti pole photos. Z vydaných položek sestaví v přesném pořadí obsah pro kontrolu otisků. Při neshodě kopii zneplatní. Příznak withdrawn znamená pozastavení celé sady a nutnost úplného obnovení.
+- GET /items/:id znovu prověří oprávnění. Připojení mobilní aplikace k jinému serveru oddělí místní deník a výběry.
 - POST /register nebo /login {username,password} → {token,username,role}. POST /logout prázdný objekt. GET /journal → {version,entries:array}. PUT /journal {version,entries} → stejný formát, 409 při konfliktu. DELETE /journal a DELETE /account {password}. Verze roste i po výmazu.
 - POST /reports {itemId,type:"report"|"correction",field,value,reason,source,observedAt} → {id}. Volitelné pole jako prázdný řetězec. Pozorování neovlivní pravidla.
 - POST /polls {title,options:string[],invitees:string[]} → {id}. GET /polls → {polls:[{id,title,options,invitees,owner,votes}]}, votes je objekt uživatelských jmen na vybranou možnost. PUT /polls/:id {vote:string} nebo {invitees:string[]}, DELETE /polls/:id. Soukromé, pouze s účtem.

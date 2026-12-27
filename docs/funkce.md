@@ -2,7 +2,7 @@
 
 [ROCKFIELD](../README.md) / Stage Zero
 
-Z 48 posouzených položek je **40 zařazeno do návrhu**. Výběr neurčuje pořadí vývoje. Žádná funkce zatím není implementovaná.
+Z 48 posouzených položek je **40 zařazeno do návrhu**. Výběr neurčuje pořadí vývoje. [Stav implementace a omezení testovacího sestavení](stav.md) jsou vedeny samostatně.
 
 ## Vybrané funkce
 

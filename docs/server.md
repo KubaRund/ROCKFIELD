@@ -4,6 +4,10 @@ Node 24. Spustit v kořeni pomocí `node server/main.mjs`. Výchozí úložišt�
 
 Pro lokální zkoušku správce vytvoří obsluha z důvěryhodné konzole příkazem `node server/manage.mjs create jmeno owner` nebo `node server/manage.mjs create jmeno editor oblastID`. Náhodné heslo se ukáže jednou. Druhý krok pro test poskytuje `node server/manage.mjs otp jmeno`. Jednorázový šestimístný kód má platnost dvě minuty. Konzole musí zůstat oddělená od klienta. Před nasazením je nezbytné zavést skutečný nezávislý druhý faktor a správu identit.
 
+## Povinná kontrola vydání
+
+Běžný server načítá registr podle `RF_APPROVALS`. Pravidla jsou v [D05](../data-quality/README.md) a postup v [návodu pro testování](testovani.md). Bez nezávislého registru lze vést návrhy, ale nelze vydat položku. Do běžné verze nevstupují obrázky, topa, CSV import ani export. Tato omezení se kontrolují na serveru i pro vlastníka.
+
 ## JSON pod /api/v1/admin
 
 - POST /login {username,password,otp} → {username,role,token,areaId}. Přidávat Authorization Bearer, POST /logout {}. Chyby mají {error} včetně chyb 401/403/409/422. Všechny další POST vracejí alespoň {ok:true}. Po úspěchu znovu načíst stav.
@@ -11,7 +15,7 @@ Pro lokální zkoušku správce vytvoří obsluha z důvěryhodné konzole pří
 - POST /drafts {item:Item,reason:string} → {ok:true,id}. Celý nový obsah včetně číselné revision (0 pro nové). ID text ASCII písmena, číslice, pomlčka, podtržítko. Nové položky od editorů pod již vydaným rodičem. Odeslat ke kontrole samostatně.
 - Draft = {id,item,before:Item|null,reason,author,status,reviewer,comment}. status draft, submitted, approved, returned, published. POST /drafts/:id/submit {} (autor), /drafts/:id/approve {} nebo /drafts/:id/return {reason} (jiný kontrolor), /drafts/:id/publish {} (vydavatel). Oprava jako nový návrh. DELETE /drafts/:id vlastní nevydaný návrh ve stavu draft nebo returned.
 - POST /archive {id,revision,reason} (owner nebo publisher) pozastaví celý podstrom. Obnovit přes nový návrh z archivované položky s novou kontrolou.
-- POST /import {batchId:string,reason:string,confirmed:true,items:Item[]} → {ok:true,ids:string[]}. Pouze vybrané, max. 100, celá dávka atomicky jako návrhy. Opakování shodného batchId a obsahu vrátí stejná ID. Pouze owner.
+- POST /import {batchId:string,reason:string,confirmed:true,items:Item[]} → {ok:true,ids:string[]}. Pouze v izolovaných testech pro vlastníka. Nejvýše 100 položek, celá dávka atomicky jako návrhy. Opakování shodného batchId a obsahu vrátí stejná ID.
 - POST /export {ids:string[],reason:string,password:string,otp:string} → {version,items,omitted}. V běžném provozu jej blokuje kontrola práv. V oddělené zkoušce smí vlastník po novém ověření vybrat 1 až 500 ID a uvést účel. Formát je pouze JSON bez obrazů a neveřejných dokladů. Vyžaduje se výslovné rights.export u položky i všech rodičů, platné ověření a oprávnění k zobrazení. Chybějící svolení znamená vynechání. Audit eviduje verzi, rozsah, účel a počet položek.
 - Report = {id,itemId,type,field,value,reason,source,observedAt,createdAt,status,comment}. POST /reports/:id {status,comment} kde status new, assigned, waiting, forwarded, resolved, rejected. Owner a moderator.
 - Event = {id,at,actor,action,target,reason}. POST /roles {username,role,areaId,reason,password,otp} jen owner s novým kódem a vlastním heslem, pouze změna role existujícího správce (založení konzolí).

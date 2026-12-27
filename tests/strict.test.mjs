@@ -42,12 +42,15 @@ test('owner cannot bypass the independent registry via import, publish or subseq
   assert.equal(sync.offline.manifest.syncHash,digest(sync.offline.sync))
   assert.deepEqual(sync.offline.sync.items,[row])
   assert.ok(!JSON.stringify(sync).includes(grant.evidence))
+  put({...approval,reviewer:'writer'})
+  await get('/items/a',undefined,404)
   put({...approval,approved:false})
   await get('/items/a',undefined,404)
   const gone=await get('/sync?since='+sync.version)
   assert.deepEqual(gone.deleted,['a'])
   assert.deepEqual(gone.offline.sync.items,[])
   assert.deepEqual((await get('/sync')).items,[])
+  assert.deepEqual((await get('/sync')).deleted,[])
 })
 
 test('mobile verifies offline package before storage, rejects altered fields and wrong version',async()=>{
@@ -62,4 +65,3 @@ test('mobile verifies offline package before storage, rejects altered fields and
   pkg.sync.items[0].name='changed'
   await assert.rejects(verifyOffline(snapshot,pkg))
 })
-

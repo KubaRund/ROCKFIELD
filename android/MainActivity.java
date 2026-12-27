@@ -49,7 +49,7 @@ public final class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Rockfield");
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){
-                return true; // do not navigate the privileged WebView
+                return !r.isForMainFrame()||!(HOME+"index.html").equals(r.getUrl().toString());
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
                 String url=r.getUrl().toString();
@@ -176,6 +176,9 @@ public final class MainActivity extends Activity {
         }catch(RuntimeException e){finishPosition(null);}
     }
     public final class Bridge {
+        @JavascriptInterface public void restart(){
+            ui.post(()->web.loadUrl(HOME+"index.html"));
+        }
         @JavascriptInterface public boolean wifi(){
             ConnectivityManager cm=getSystemService(ConnectivityManager.class);
             NetworkCapabilities n=cm.getNetworkCapabilities(cm.getActiveNetwork());

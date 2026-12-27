@@ -26,9 +26,16 @@ function snapshot(db,registry,at){
   const grants=readGrants(registry)
   const byId=new Map(grants.map(g=>[g.id,g]))
   const approvals=items.map(x=>byId.get(x.id))
+  const reviews=new Map()
+  for(const entry of db.all('SELECT data FROM drafts ORDER BY rowid')){
+    const d=JSON.parse(entry.data)
+    if(d.status==='published')reviews.set(d.item.id,d)
+  }
   for(const row of items){
     const grant=byId.get(row.id)
-    if(!grant||grant.evidence!==map.get(row.id).data.proof||
+    const d=reviews.get(row.id)
+    if(!grant||!d||d.item.revision+1!==row.revision||grant.reviewer!==d.reviewer||
+      d.author===grant.reviewer||grant.evidence!==map.get(row.id).data.proof||
       Date.parse(grant.until)<Date.parse(row.expiresAt))throw Error('insufficient coverage')
   }
   checkRelease(items,approvals,{at,use:'online'})
@@ -67,7 +74,8 @@ export function distribution(db,path,query,registry){
   try{current=snapshot(db,registry,at)}catch{
     // Do not leak or prolong a previous release when the registry is withdrawn.
     if(direct)check(false,404)
-    return {version:v,items:[],deleted:[...records(db).keys()],withdrawn:true,
+    const ids=[...records(db)].filter(([,r])=>!r.archived).map(([id])=>id)
+    return {version:v,items:[],deleted:Number(query.get('since'))>0?ids:[],withdrawn:true,
       offline:offlinePackage(v,[],new Map(),at)}
   }
   if(direct){

@@ -16,7 +16,7 @@ export function setBase(value){
   if(!native && next && next!==location.origin) throw Error('Web používá server, ze kterého jste jej otevřeli.')
   if(next!==getBase()){
     localStorage.setItem('rf.endpoint',next)
-    location.reload()
+    native.restart()
   }
 }
 let serial=0

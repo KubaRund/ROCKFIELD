@@ -45,7 +45,10 @@ export function studio({all,find,go,openRoute,render}){
     }),card(label('Server průvodce',base),
       fine('Adresa včetně https://. Pro emulátor použijte http://10.0.2.2:8787. Místní obsah je oddělený podle serveru.'),
       btn('Použít server',async()=>{
-      await setBase(base.value.trim());user=null;location.reload()
+      user=null
+      setBase(base.value.trim())
+      close()
+      render()
     })),user?[title(user.username),fine('Synchronizace jen po výběru a potvrzení.'),btn('Synchronizace deníku',syncDialog,'primary'),
       btn('Odhlásit',async()=>{try{await api('/logout',{})}finally{user=null;profile();render()}}),
       btn('Smazat deník na serveru',()=>erase('/journal')),btn('Smazat účet',()=>erase('/account'))]:

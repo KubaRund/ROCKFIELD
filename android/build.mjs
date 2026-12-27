@@ -1,5 +1,5 @@
 // Run from the repository root with Node 24, JDK 17+ and Android SDK 36.
-import {mkdirSync, mkdtempSync, existsSync, readFileSync, writeFileSync, readdirSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, existsSync, writeFileSync, readdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'

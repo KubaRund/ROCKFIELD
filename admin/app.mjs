@@ -582,22 +582,121 @@ function drafts(){
  <div class="tools save">${controls}${editor()&&!pendingProof?btn('Nový návrh z verze',restore):''}</div></div>`)}
  ${panel('Kontrola obsahu','<div id="release-preview">'+(select?empty('Nejdříve vyberte změny.'):showPayload(previewItem,d.status==='published'))+'</div>')}</div>`
 }
+function privatePhoto(r,base){
+ if(!r.hasPhoto)return ''
+ const read=r.assignee===me.username&&r.photoAuthorized
+ const open=async()=>{
+   const out=$('#case-photo')
+   const reason=$('#photo-reason').value
+   if(!reason)throw Error('Zvolte důvod přístupu.')
+   out.replaceChildren()
+   const {width,height,rgb}=await api(base+'/photo',{revision:r.revision,reason})
+   if(!out.isConnected||document.hidden)return
+   const bytes=atob(rgb)
+   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>640||height>640||
+     bytes.length!==width*height*3)throw Error('Neplatná příloha.')
+   const canvas=document.createElement('canvas')
+   canvas.width=width;canvas.height=height
+   canvas.dataset.casePhoto=''
+   canvas.style.maxWidth='100%'
+   canvas.style.width='100%'
+   canvas.setAttribute('aria-label','Soukromá fotografie k případu')
+   const ctx=canvas.getContext('2d')
+   const img=ctx.createImageData(width,height)
+   for(let i=0,j=0;i<bytes.length;i+=3){
+     img.data[j++]=bytes.charCodeAt(i)
+     img.data[j++]=bytes.charCodeAt(i+1)
+     img.data[j++]=bytes.charCodeAt(i+2)
+     img.data[j++]=255
+   }
+   ctx.putImageData(img,0,0)
+   out.replaceChildren(canvas)
+   const hide=()=>{canvas.width=0;canvas.remove();document.removeEventListener('visibilitychange',hide)}
+   document.addEventListener('visibilitychange',hide)
+   setTimeout(hide,Math.max(0,Math.min(45000,Date.parse(r.photoUntil)-Date.now())))
+ }
+ const erase=()=>{
+   if(confirm('Trvale smazat soukromou fotografii tohoto případu?'))
+     return send(base+'/photo',{revision:r.revision,reason:'privacy'},page,'DELETE')
+ }
+ return '<div class="soft stack"><h3>Soukromá příloha</h3>'+
+   note('Jen pro posouzení tohoto případu. Neukládejte ani nesdílejte. Výmaz nejpozději '+date(r.photoUntil)+'.')+
+   (read?'<label>Důvod přístupu<select id="photo-reason">'+
+     opt({'':'Vyberte…','verify-source':'Ověřit podklad','assess-safety':'Posoudit riziko'})+'</select></label>'+
+     btn('Otevřít soukromou přílohu',open)+'<div id="case-photo"></div>'+
+     btn('Skrýt fotografii',()=>$('#case-photo').replaceChildren()):
+     empty('Čtení musí vlastník výslovně povolit přidělené osobě.'))+
+   btn('Smazat soukromou přílohu',erase,'danger')+'</div>'
+}
+
+let caseType=''
 function reports(){
- const data=state.reports.filter(r=>(!area||scoped().some(i=>i.id===r.itemId))&&(!status||status===r.status))
+ const data=state.reports.filter(r=>(!area||scoped().some(i=>i.id===r.itemId))&&(!status||status===r.status)&&
+   (!caseType||caseType===r.type))
  const r=data.find(x=>x.id===caseId)||data[0]
- const controls='<select aria-label="Stav hlášení" '+bind(el=>{status=el.value;render()},'change')+'>'+opt({'':'Všechny stavy',...queue},status)+'</select>'
- const nav=controls+list(data.map(x=>row(btn(e(item(x.itemId)?.name||x.itemId),()=>{caseId=x.id;render()},x===r?'on':''),badge(queue[x.status]))))
- return '<div class="cols">'+panel('Fronta hlášení',nav)+(r?panel(e(item(r.itemId)?.name||r.itemId),`
- <form class="stack" ${bind(f=>send('/reports/'+encodeURIComponent(r.id),reportChange(r,f.elements.status.value,f.elements.comment.value)),'submit')}>
- ${row(badge(r.type==='report'?'Pozorování':'Návrh opravy'),'<code>'+e(r.id)+'</code>')}
- ${row('Pozorováno · '+date(r.observedAt),'Vloženo · '+date(r.createdAt))}
- ${row('Revize '+e(r.revision??0),r.updatedAt?e(r.affectedBy)+' · '+date(r.updatedAt):'')}
+ const types={report:'Pozorování',correction:'Návrh opravy'}
+ const categories={safety:'Riziko',access:'Přístup',conditions:'Podmínky',other:'Jiná situace'}
+ const controls='<select aria-label="Stav hlášení" '+bind(el=>{status=el.value;render()},'change')+'>'+opt({'':'Všechny stavy',...queue},status)+'</select>'+
+   '<select aria-label="Druh případu" '+bind(el=>{caseType=el.value;render()},'change')+'>'+opt({'':'Obě fronty',...types},caseType)+'</select>'
+ const nav=controls+list(data.map(x=>row(btn(e(item(x.itemId)?.name||x.itemId),()=>{caseId=x.id;render()},x===r?'on':'')+
+   '<small>'+e(types[x.type])+' · '+date(x.createdAt)+'</small>',badge(queue[x.status])+(x.priority==='urgent'?badge('Naléhavé'):''))))
+ const pane=panel('Fronta hlášení',nav)
+ if(!r)return pane
+ const base='/reports/'+encodeURIComponent(r.id)
+ const header=row(badge(types[r.type]),'<code>'+e(r.id)+'</code>')+
+   row('Pozorováno · '+date(r.observedAt),'Vloženo · '+date(r.createdAt))+
+   row('Revize '+e(r.revision??0),r.updatedAt?e(r.affectedBy)+' · '+date(r.updatedAt):'')+
+   (r.type==='report'?badge(categories[r.category]||'Bez kategorie'):'')
+ const title=e(item(r.itemId)?.name||r.itemId)
+ if(r.unclaimed){
+   const take=()=>send(base,reportChange(r,'assigned','Převzetí případu'))
+   return '<div class="cols">'+pane+panel(title,header+note('Podrobnosti se zobrazí po převzetí.')+
+     btn('Převzít případ',take,'primary'))+'</div>'
+ }
+ const target=item(r.itemId)
+ const workers=state.users.filter(u=>(!u.expiresAt||Date.parse(u.expiresAt)>Date.now())&&
+   (u.role==='owner'||u.role==='moderator'&&branch(state.items,u.areaId).includes(target)))
+ const assignees=Object.fromEntries(workers.map(u=>[u.username,u.username]))
+ const related=state.reports.filter(x=>x.itemId===r.itemId&&x.id!==r.id&&!x.unclaimed)
+ const publications=state.drafts.filter(d=>d.status==='published'&&d.item.id===r.itemId&&
+   d.item.revision+1===target?.revision&&target.revision>r.basis&&d.publishedFields?.includes(r.field)&&
+   String(target[r.field])===r.value)
+ const decide=f=>{
+   const form=new FormData(f)
+   const body=reportChange(r,form.get('status'),form.get('comment'))
+   body.reply=form.get('reply').trim()
+   if(own()){
+     body.assignee=form.get('assignee')
+     if(r.hasPhoto)body.allowPhoto=form.has('allowPhoto')
+   }
+   if(form.has('relatedId'))body.relatedId=form.get('relatedId')
+   if(form.get('publication'))body.publication=form.get('publication')
+   return send(base,body)
+ }
+ const closed=['resolved','rejected'].includes(r.status)
+ return '<div class="cols">'+pane+panel(title,`
+ <form class="stack" ${bind(decide,'submit')}>
+ ${header}
  <p class="soft">${e(r.reason)}<br><small>${e(r.source)}</small></p>
- ${r.field?row(e(label[r.field]||r.field),'Navrženo · '+e(r.value))+row('Nyní v katalogu',e(Object.hasOwn(label,r.field)&&!['rights','photos','restrictions'].includes(r.field)?(item(r.itemId)?.[r.field]??'Bez údaje'):'Porovnejte v katalogu')):''}
+ ${r.field?row(e(Object.hasOwn(label,r.field)?label[r.field]:r.field),'Navrženo · '+e(r.value))+row('Nyní v katalogu',e(Object.hasOwn(label,r.field)&&!['rights','photos','attributes','restrictions'].includes(r.field)?(target?.[r.field]??'Bez údaje'):'Porovnejte v katalogu')):''}
+ ${(r.supplements||[]).map(x=>'<p class="soft">Doplněno · '+date(x.at)+'<br>'+e(x.message)+'</p>').join('')}
+ ${privatePhoto(r,base)}
  ${note('Rozhodnutí nemění vydaný katalog. Oprava vyžaduje samostatný návrh.')}
- <label>Stav<select name="status">${opt(queue,r.status)}</select></label>
- <label>Odůvodnění<textarea name="comment" required>${e(r.comment)}</textarea></label>
- <button class="primary">Zapsat rozhodnutí</button></form>`):'')+'</div>'
+ ${own()?'<label>Přidělit<select name="assignee" '+bind(()=>{const box=$('[name=allowPhoto]');if(box)box.checked=false},'change')+'>'+
+    opt({'':'Bez přidělení',...assignees},r.assignee)+'</select></label>'+
+    (r.hasPhoto?'<label><input type="checkbox" name="allowPhoto" '+(r.photoAuthorized?'checked':'')+'>Povolit čtení přílohy přidělené osobě pro tento případ</label>':''):
+    badge('Přiděleno · '+r.assignee)}
+ ${related.length?'<label>Související případ<select name="relatedId">'+opt({'':'Bez propojení',
+   ...Object.fromEntries(related.map(x=>[x.id,types[x.type]+' · '+x.id]))},r.relatedId)+'</select></label>':''}
+ <label>Stav<select name="status">${opt(closed?{assigned:'Znovu otevřít'}:queue,r.status)}</select></label>
+ ${publications.length&&!closed?'<label>Doklad o vydání opravy<select name="publication">'+
+   opt({'':'Bez potvrzení vydání',[publications[0].id]:'Vydaná revize '+target.revision})+'</select></label>':''}
+ ${r.publishedRevision?badge('Oprava vydána · '+r.publishedRevision):''}
+ <label>Odůvodnění · pouze interní<textarea name="comment" maxlength="2000" required>${e(r.comment)}</textarea></label>
+ ${r.reply?'<p>Předchozí zpráva oznamovateli · '+e(r.reply)+'</p>':''}
+ <label>Zpráva oznamovateli<textarea name="reply" maxlength="2000"></textarea></label>
+ <small>Bez interních poznámek a osobních údajů. Při zamítnutí uveďte důvod. Uzavření smaže přílohu.</small>
+ <button class="primary">${closed?'Znovu otevřít':'Zapsat rozhodnutí'}</button></form>`)+'</div>'
 }
 
 function exportView(){

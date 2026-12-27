@@ -3,6 +3,7 @@ import {check,text,now} from './db.mjs'
 import {area} from './catalog.mjs'
 import {activeRole} from './auth.mjs'
 import {instant} from '../data-quality/time.mjs'
+import {photoInfo,photoOptions,authorizePhoto,storePhoto,erasePhoto,purgeExpired,staffPhoto} from './report-photo.mjs'
 
 const closed=status=>status==='resolved'||status==='rejected'
 const only=(b,fields)=>check(Object.keys(b).every(key=>fields.includes(key)))
@@ -13,7 +14,7 @@ const matches=(r,b)=>check((b.revision??0)===(r.revision??0),409)
 const allowed=(r,who)=>who.role==='owner'||!r.assignee||r.assignee===who.username
 
 function submit(db,username,b){
-  only(b,['itemId','type','field','value','reason','source','observedAt','unknownTime','category','basis'])
+  only(b,['itemId','type','field','value','reason','source','observedAt','unknownTime','category','basis','photo'])
   const {itemId,type,field='',value='',reason,source,observedAt='',category='other'}=b
   check(text(itemId,80)&&['report','correction'].includes(type)&&text(reason)&&text(source))
   check(['safety','access','conditions','other'].includes(category))
@@ -33,6 +34,7 @@ function submit(db,username,b){
     createdAt:now(),status:'new',revision:0,assignee:'',comment:'',reply:''}
   db.run('INSERT INTO reports VALUES(?,?)',id,JSON.stringify(r))
   db.run('INSERT INTO report_owners VALUES(?,?)',id,username)
+  if(b.photo!==undefined)storePhoto(db,username,r,b.photo)
   return {id}
 }
 
@@ -43,10 +45,27 @@ function receipt({id,itemId,type,field,value,reason,source,observedAt,category,b
     revision,updatedAt,reply,supplements,publishedRevision}
 }
 export function personalReports(db,username,method,path,b){
+  if(path==='/reports/options'&&method==='GET')return photoOptions(db,username)
+  if(path==='/reports/photo-check'&&method==='POST'){
+    only(b,['itemId','proof','sha256'])
+    authorizePhoto(db,username,b)
+    return {ok:true}
+  }
+  const remove=path.match(/^\/reports\/([a-f0-9-]+)\/photo$/)
+  if(remove&&method==='DELETE'){
+    check(db.one('SELECT 1 FROM report_owners WHERE id=? AND username=?',remove[1],username),403)
+    erasePhoto(db,remove[1],'system','withdrawn')
+    return {ok:true}
+  }
   if(path==='/reports'&&method==='POST')return submit(db,username,b)
   if(path==='/reports'&&method==='GET'){
     const rows=db.all('SELECT data FROM reports JOIN report_owners USING(id) WHERE username=? ORDER BY reports.rowid DESC',username)
-    return {reports:rows.map(row=>receipt(JSON.parse(row.data)))}
+    purgeExpired(db)
+    return {reports:rows.map(row=>{
+      const r=receipt(JSON.parse(row.data))
+      const {hasPhoto,photoUntil}=photoInfo(db,r.id)
+      return {...r,hasPhoto,photoUntil}
+    })}
   }
   const route=path.match(/^\/reports\/([a-f0-9-]+)\/supplement$/)
   check(route&&method==='POST',404)
@@ -68,11 +87,13 @@ export function personalReports(db,username,method,path,b){
 }
 export function removeReports(db,username){
   for(const {id} of db.all('SELECT id FROM report_owners WHERE username=?',username)){
+    erasePhoto(db,id,'system','account')
     db.run('DELETE FROM reports WHERE id=?',id)
     db.audit('system','report:erase',id)
   }
 }
 export function unassignReports(db,username,actor){
+  db.run('UPDATE report_photos SET reader=NULL WHERE reader=?',username)
   for(const r of all(db)){
     if(r.assignee!==username)continue
     r.assignee=''
@@ -92,7 +113,7 @@ export function moderationQueue(db,who,map,inScope){
       return {id,itemId,type,status,category,priority,createdAt,revision,unclaimed:true}
     }
     if(!ids.has(r.relatedId))delete r.relatedId
-    return r
+    return {...r,...photoInfo(db,r.id)}
   }).sort((a,b)=>Number(b.priority==='urgent')-Number(a.priority==='urgent'))
 }
 
@@ -108,12 +129,13 @@ function publishedRevision(db,r,b,target){
     current[r.field]!=null&&String(current[r.field])===r.value,409,'Chybí odpovídající vydaná změna.')
   return current.revision
 }
-export function moderate(db,who,map,inScope,id,b){
+export function moderate(db,who,map,inScope,id,b,photoMethod){
   const r=get(db,id)
   const target=map.get(r?.itemId)
   check(r&&inScope(target?.data)&&allowed(r,who),403)
+  if(photoMethod)return staffPhoto(db,who,r,b,photoMethod)
   matches(r,b)
-  only(b,['revision','status','comment','reply','assignee','relatedId','publication'])
+  only(b,['revision','status','comment','reply','assignee','relatedId','publication','allowPhoto'])
   check(['new','assigned','waiting','forwarded','resolved','rejected'].includes(b.status))
   check(!closed(r.status)||['new','assigned'].includes(b.status),409,'Případ nejprve znovu otevřete.')
   const reply=b.reply??''
@@ -138,6 +160,14 @@ export function moderate(db,who,map,inScope,id,b){
   const published=publishedRevision(db,r,b,target)
   const previous=r.status
   const revision=(r.revision??0)+1
+  if(b.allowPhoto!==undefined)check(who.role==='owner'&&typeof b.allowPhoto==='boolean',403)
+  if(closed(b.status))erasePhoto(db,id,who.username,'closed')
+  else if(r.assignee!==assignee||b.allowPhoto!==undefined){
+    if(b.allowPhoto)check(assignee&&photoInfo(db,id).hasPhoto,409)
+    const reader=b.allowPhoto?assignee:null
+    if(db.run('UPDATE report_photos SET reader=? WHERE id=?',reader,id).changes)
+      db.audit(who.username,'report:photo-permit',id,reader||'—')
+  }
   if(r.assignee!==assignee)db.audit(who.username,'report:assignment',id,[assignee||'—',revision].join(' · '))
   Object.assign(r,{status:b.status,comment:b.comment,reply,assignee,revision,
     affectedBy:who.username,updatedAt:now(),publication:b.publication,publishedRevision:published})

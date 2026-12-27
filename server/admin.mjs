@@ -237,10 +237,10 @@ export function administration(db,who,method,path,b,test) {
     audit('archive',b.id,b.reason)
     return ok
   }
-  const reportMatch=path.match(/^\/reports\/([a-f0-9-]+)$/)
-  if(reportMatch&&post) {
+  const reportMatch=path.match(/^\/reports\/([a-f0-9-]+)(\/photo)?$/)
+  if(reportMatch&&(post||reportMatch[2]&&method==='DELETE')) {
     requireRole(canModerate)
-    return moderate(db,who,map,inScope,reportMatch[1],b)
+    return moderate(db,who,map,inScope,reportMatch[1],b,reportMatch[2]&&method)
   }
   check(false,404)
 }

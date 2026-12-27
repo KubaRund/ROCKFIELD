@@ -1,0 +1,87 @@
+export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+})[c])
+const fold = text => String(text).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+export const matches = (i,q) => [i.id,i.name,i.source,i.grade,...(i.aliases||[])].some(v=>v && fold(v).includes(fold(q)))
+export const changed = (a,b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b)])]
+  .filter(key=>key!=='revision' && JSON.stringify(a?.[key] ?? null)!==JSON.stringify(b[key] ?? null))
+
+export function branch(items,id) {
+  if(!id) return items
+  const allowed=new Set([id])
+  for(let n=0;n<3;n++) for(const item of items) if(allowed.has(item.parentId)) allowed.add(item.id)
+  return items.filter(i=>allowed.has(i.id))
+}
+
+export const numeric = ['lat','lon','height','width','length','inclination','order']
+export function validate(item) {
+  if(!/^[A-Za-z0-9_-]+$/.test(item.id)||!item.name?.trim()||!item.source?.trim()) throw Error('Doplňte platné ID, název a původ.')
+  if(item.kind!=='area'&&!item.parentId) throw Error('Vyberte nadřazený objekt.')
+  if(!item.rights?.online) throw Error('Chybí oprávnění k zobrazení.')
+  for(const key of numeric) if(item[key]!=null && !Number.isFinite(item[key])) throw Error('Hodnota musí být číslo.')
+  if(['length','height','width'].some(k=>item[k]<0)) throw Error('Rozměry nesmí být záporné.')
+  if((item.lat==null)!==(item.lon==null)||Math.abs(item.lat)>90||Math.abs(item.lon)>180) throw Error('Doplňte platnou dvojici souřadnic.')
+  for(const r of item.restrictions||[]) {
+    if(!r.text?.trim()||!r.source?.trim()) throw Error('Omezení vyžaduje text a zdroj.')
+    if(r.from && r.until && Date.parse(r.from)>=Date.parse(r.until)) throw Error('Neplatné trvání omezení.')
+  }
+  for(const photo of item.photos||[]) for(const line of photo.lines||[]) {
+    if(!line.routeId||line.points.length<2) throw Error('Linie vyžaduje cestu a alespoň dva body.')
+  }
+}
+export function editLine(line,index,point) {
+  if(point && (point.length!==2||point.some(v=>!Number.isFinite(v)||v<0||v>1))) throw Error('Bod mimo snímek.')
+  const points=line.points.slice()
+  points.splice(index,1,...(point?[point]:[]))
+  return {...line,points,verified:false}
+}
+
+const headers=new Set(['id','kind','name','parentId','source','description','scale','grade','protection','orientation','material','routeType','access','descent','visibility',...numeric])
+export function readCSV(text,sep) {
+  const rows=[]
+  let row=[],cell='',quote=false
+  for(let i=0;i<=text.length;i++) {
+    const c=text[i]??'\n'
+    if(c==='"') {
+      if(quote && text[i+1]==='"'){cell+='"'; i++}
+      else quote=!quote
+    } else if(!quote && (c===sep||c==='\n')) {
+      row.push(cell.trim())
+      cell=''
+      if(c==='\n'){
+        if(row.some(Boolean)) rows.push(row)
+        row=[]
+      }
+    } else cell+=c
+  }
+  if(quote||rows.length<2||rows.length>101) throw Error('Očekáváme 1 až 100 řádků s hlavičkou a uzavřenými uvozovkami.')
+  const keys=rows.shift()
+  if(!keys.includes('id')||new Set(keys).size!==keys.length||keys.some(k=>!headers.has(k)))throw Error('Chybí id, sloupec se opakuje nebo není povolený.')
+  return rows.map((cells,n)=>{
+    if(cells.length!==keys.length||!cells[keys.indexOf('id')])throw Error('Chyba počtu polí nebo ID na řádku '+(n+2))
+    const result={}
+    cells.forEach((v,i)=>{
+      if(!v)return
+      if(/^[=+@]/.test(v)||(/^[-]/.test(v)&&!numeric.includes(keys[i])))throw Error('Nepovolený začátek buňky.')
+      result[keys[i]]=numeric.includes(keys[i])?Number(v.replace(',','.')):v
+    })
+    return result
+  })
+}
+export function compare(rows,items) {
+  return rows.map(row=>{
+    const before=items.find(i=>i.id===row.id)
+    const item={revision:0, demo:true, parentId:null, rights:{online:true,offline:false,print:false,share:false},...before,...row}
+    let error
+    try {
+      validate(item)
+      if(!['area','sector','rock','route'].includes(item.kind))throw Error('Chybí druh')
+      if(rows.some(r=>r!==row&&r.id===row.id))throw Error('Duplicitní ID')
+      if(before && (item.parentId!==before.parentId||item.kind!==before.kind))throw Error('Změna rodiče či typu')
+      if(!changed(before,item).length)throw Error('Beze změny')
+      if([...items,...rows].some(i=>i.id!==item.id&&i.parentId===item.parentId&&fold(i.name)===fold(item.name)))throw Error('Možná duplicita')
+    } catch(e){error=e.message}
+    return {item,before,blocked:!!error,error}
+  })
+}
+export const selectRows = (rows, indexes) => [...new Set(indexes)].map(i=>rows[i]).filter(Boolean)

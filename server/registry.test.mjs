@@ -21,7 +21,7 @@ async function strict(t){
   const dir=mkdtempSync(join(tmpdir(),'rf-transfer-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   const registry=join(dir,'private.json')
-  const {client,staff}=await setup(t,undefined,{registry})
+  const {client,staff,base}=await setup(t,undefined,{registry})
   const writer=await staff('writer')
   const editor=await staff('checker')
   const put=rows=>writeFileSync(registry,JSON.stringify(rows))
@@ -33,7 +33,7 @@ async function strict(t){
     await b(path+'approve',{})
     await b(path+'publish',{},status)
   }
-  return {a,b,get:client(),put,publish,writer,staff}
+  return {a,b,get:client(),put,publish,writer,staff,base}
 }
 
 test('exact import grants are per row and batch writes are atomic, idempotent and private',async t=>{
@@ -115,6 +115,47 @@ async function hierarchy(t){
   for(const item of sourceRows)await api.publish(item)
   return {...api,grants}
 }
+
+test('real strict API to mobile: download on request, persist, withdraw, clear offline copy',
+  {skip:!process.env.RF_PLAYWRIGHT},async t=>{
+  const {createRequire}=await import('node:module')
+  const {chromium}=createRequire(import.meta.url)(process.env.RF_PLAYWRIGHT)
+  const {base,grants,put,publish}=await hierarchy(t)
+  put([...grants,imageGrant(withImage)])
+  await publish(withImage)
+  const browser=await chromium.launch({executablePath:process.env.RF_CHROME})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
+  p.setDefaultTimeout(5000)
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  const button=name=>p.getByRole('button',{name,exact:typeof name==='string'})
+  await p.goto(base+'/')
+  await button('Skály').click()
+  await button(/5- .*T-C/).click()
+  assert.equal(await p.locator('main img').count(),0)
+  await button('Načíst fotografie').click()
+  await button('Otevřít topo · T-R').click()
+  await p.locator('dialog.topo-viewer[open]').waitFor()
+  await p.evaluate(()=>window.goBack())
+  await button('Offline').click()
+  await p.getByRole('checkbox',{name:'Jen přes Wi-Fi'}).uncheck()
+  await button('Stáhnout výběr').click()
+  await button('Odebrat stažené přílohy').waitFor()
+  await p.context().setOffline(true)
+  await button('Skály').click()
+  await button(/5- .*T-C/).click()
+  await button('Otevřít topo · T-R').click()
+  put(grants)
+  const withdrawn=p.waitForResponse(r=>r.url().includes('/sync?'))
+  await p.context().setOffline(false)
+  assert.equal((await (await withdrawn).json()).withdrawn,true)
+  await p.locator('dialog.topo-viewer[open]').waitFor({state:'detached'})
+  await button('Offline').click()
+  await p.getByText(/0 povolených položek/).waitFor()
+  assert.equal(await p.locator('img').count(),0)
+  assert.deepEqual(errors,[])
+})
 
 test('photo and topo require specific evidence before storage despite a valid text licence',async t=>{
   const {a,put,grants}=await hierarchy(t)

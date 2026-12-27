@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
-import {check,text,object,now} from './db.mjs'
+import {check,text,object} from './db.mjs'
 import {verify} from './auth.mjs'
-import {instant} from '../data-quality/time.mjs'
+import {personalReports,removeReports} from './moderation.mjs'
 
 const readPolls=db=>db.all('SELECT data FROM polls').map(x=>JSON.parse(x.data))
 const members=p=>[p.owner,...p.invitees]
@@ -95,24 +95,11 @@ export function personal(db,{username},method,path,b) {
         savePoll(db,p)
       }
     }
+    removeReports(db,username)
     db.run('DELETE FROM accounts WHERE username=?',username)
     return {ok:true}
   }
-  if(path==='/reports'&&method==='POST') {
-    const {itemId,type,field='',value='',reason,source,observedAt=''}=b
-    check(text(itemId,80)&&['report','correction'].includes(type)&&text(reason)&&text(source))
-    check(typeof field==='string'&&field.length<=80&&typeof value==='string'&&value.length<=2000)
-    check(type!=='correction'||(text(field)&&text(value)))
-    if(type==='report'||observedAt!==''){
-      try{check(instant(observedAt)<=Date.now())}
-      catch{check(false,422,'Zkontrolujte skutečný čas pozorování.')}
-    }
-    check(db.one('SELECT 1 FROM items WHERE id=? AND archived=0',itemId),404)
-    const id=randomUUID()
-    db.run('INSERT INTO reports VALUES(?,?)',id,JSON.stringify({id,itemId,type,field,value,reason,
-      source,observedAt,createdAt:now(),status:'new',comment:''}))
-    return {id}
-  }
+  if(path==='/reports'||path.startsWith('/reports/'))return personalReports(db,username,method,path,b)
   if(/^\/polls(?:\/[a-f0-9-]+)?$/.test(path))return polls(db,username,method,path.split('/')[2],b)
   check(false,404)
 }

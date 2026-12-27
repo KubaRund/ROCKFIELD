@@ -5,6 +5,7 @@ import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
+import {purgeExpired} from './report-photo.mjs'
 import {mapService} from './maps.mjs'
 import {readRegions,manageRegions} from './regions.mjs'
 import {readCollections,editCollections} from './collections.mjs'
@@ -81,10 +82,11 @@ function route(db,req,url,b,test,registry,restricted) {
   }
   return personal(db,who,method,path,b)
 }
-export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS}={}) {
+export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS,reportRegistry=process.env.RF_REPORT_APPROVALS}={}) {
   const restricted=!Array.isArray(seed)
   if(!restricted)check(process.env.NODE_TEST_CONTEXT && dbPath,403)
   const db=openDB(dbPath)
+  db.reportRegistry=reportRegistry
   const test=Array.isArray(seed)&&seed.length>0
   try {initialize(db,seed)} catch(e){db.close();throw e}
   const failures=new Map()
@@ -127,7 +129,11 @@ export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS}={})
       res.end(JSON.stringify({error:status===500?'Interní chyba':e.message}))
     }
   })
-  server.once('close',()=>db.close())
+  const sweep=()=>db.tx(()=>purgeExpired(db))
+  sweep()
+  const expiry=setInterval(()=>{try{sweep()}catch{ /* reads independently enforce the deadline */ }},60000)
+  expiry.unref()
+  server.once('close',()=>{clearInterval(expiry);db.close()})
   return server
 }
 if(import.meta.main) {

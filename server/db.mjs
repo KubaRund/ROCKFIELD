@@ -21,6 +21,7 @@ export function openDB(path=defaultPath()) {
   const sql=new DatabaseSync(path,{timeout:3000})
   sql.exec(`
     PRAGMA foreign_keys=ON;
+    PRAGMA secure_delete=ON;
     CREATE TABLE IF NOT EXISTS accounts (
       username TEXT PRIMARY KEY, role TEXT NOT NULL, areaId TEXT, salt TEXT, hash BLOB,
       otpHash BLOB, otpUntil INTEGER
@@ -53,6 +54,22 @@ export function openDB(path=defaultPath()) {
     );
     CREATE TABLE IF NOT EXISTS polls (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS report_owners (
+      id TEXT PRIMARY KEY REFERENCES reports ON DELETE CASCADE,
+      username TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS report_subjects (
+      username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, subject TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS report_photo_uses (
+      subject TEXT REFERENCES report_subjects(subject) ON DELETE CASCADE,
+      reference BLOB NOT NULL, PRIMARY KEY(subject,reference)
+    );
+    CREATE TABLE IF NOT EXISTS report_photos (
+      id TEXT PRIMARY KEY REFERENCES report_owners ON DELETE CASCADE, width INTEGER NOT NULL,
+      height INTEGER NOT NULL, pixels BLOB NOT NULL, proof TEXT NOT NULL, expires INTEGER NOT NULL,
+      consentAt TEXT NOT NULL, reader TEXT
+    );
     CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, data TEXT NOT NULL, archived INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, data TEXT NOT NULL);

@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
-import {check,text,object,now} from './db.mjs'
+import {check,text,object} from './db.mjs'
+import {moderate,moderationQueue,unassignReports} from './moderation.mjs'
 import {digest,verify,staffScope,activeRole} from './auth.mjs'
 import {instant} from '../data-quality/time.mjs'
 import {area,records,visible,validate,validId,version,recordChanges} from './catalog.mjs'
@@ -41,8 +42,7 @@ export function administration(db,who,method,path,b,test) {
       items:entries.filter(r=>!r.archived).map(r=>restricted?visible(r.data,map):r.data),
       archived:restricted?[]:entries.filter(r=>r.archived).map(r=>r.data),
       drafts:restricted?[]:rows(db,'SELECT data FROM drafts ORDER BY rowid DESC').filter(d=>inScope(d.item)),
-      reports:canModerate.includes(role)?rows(db,'SELECT data FROM reports ORDER BY rowid DESC')
-        .filter(r=>inScope(map.get(r.itemId)?.data)):[],
+      reports:canModerate.includes(role)?moderationQueue(db,who,map,inScope):[],
       audit:owner?db.all('SELECT * FROM events ORDER BY id DESC'):[],
       users:owner?db.all("SELECT username,role,areaId,expiresAt FROM accounts LEFT JOIN role_limits USING(username) WHERE role!='user'"):[]
     }
@@ -98,6 +98,7 @@ export function administration(db,who,method,path,b,test) {
     db.run('UPDATE accounts SET role=?,areaId=?,otpHash=NULL,otpUntil=NULL WHERE username=?',
       b.role,b.role==='disabled'?null:b.areaId,b.username)
     db.run('DELETE FROM sessions WHERE username=?',b.username)
+    unassignReports(db,b.username,username)
     for(const task of rows(db,'SELECT data FROM tasks')){
       if(task.status==='closed'||task.assignee!==b.username)continue
       task.assignee=''
@@ -239,18 +240,7 @@ export function administration(db,who,method,path,b,test) {
   const reportMatch=path.match(/^\/reports\/([a-f0-9-]+)$/)
   if(reportMatch&&post) {
     requireRole(canModerate)
-    const row=db.one('SELECT data FROM reports WHERE id=?',reportMatch[1])
-    check(row,403)
-    const report=JSON.parse(row.data)
-    check(inScope(map.get(report.itemId)?.data),403)
-    const revision=report.revision??0
-    check((b.revision??0)===revision,409)
-    check(['new','assigned','waiting','forwarded','resolved','rejected'].includes(b.status))
-    check(typeof b.comment==='string'&&b.comment.length<=2000&&(b.status!=='rejected'||text(b.comment)))
-    const updated={...report,status:b.status,comment:b.comment,revision:revision+1,affectedBy:username,updatedAt:now()}
-    db.run('UPDATE reports SET data=? WHERE id=?',JSON.stringify(updated),report.id)
-    audit('moderate:'+b.status,report.id,report.status+' → '+b.status+' · '+updated.revision)
-    return ok
+    return moderate(db,who,map,inScope,reportMatch[1],b)
   }
   check(false,404)
 }

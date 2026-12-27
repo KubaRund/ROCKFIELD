@@ -5,7 +5,7 @@ import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
-import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution} from './distribution.mjs'
+import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution,managePackages} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
 const maxBytes=10*1024*1024
@@ -56,6 +56,7 @@ function route(db,req,url,b,test,registry,restricted) {
   }
   if(staff){
     if(restricted){
+      if(path==='/packages')return managePackages(db,who,method,b,registry)
       if(['/import','/export'].includes(path))authorizeTransfer(db,who,path,b,registry)
       if(path==='/drafts')authorizeMedia(db,who,b.item,registry)
     }

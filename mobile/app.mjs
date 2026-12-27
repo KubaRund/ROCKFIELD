@@ -673,7 +673,7 @@ async function sync(){
     const next=await refreshGuide()
     if(next.online)await autoDownload(next)
     updateGuide(loadGuide())
-    void checkIndex(next.online&&!next.withdrawn)
+    void checkIndex(next.online&&!next.withdrawn&&next.hasLocalIndex)
     if(refreshCollections)await refreshCollections()
   }catch{
     updateGuide(disconnect(),true)

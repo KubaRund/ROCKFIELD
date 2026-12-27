@@ -323,6 +323,7 @@ async function refresh(){
     const delta=await request('/sync?since='+since+'&lite=1&compact=1')
     received=true
     next=merge(since&&!delta.withdrawn?before:blank(),delta)
+    if(delta.hasLocalIndex===true)Object.defineProperty(next,'hasLocalIndex',{value:true})
     next.withdrawn=!!delta.withdrawn
     if(next.withdrawn)paused=true
     next.paused=paused

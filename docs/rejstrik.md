@@ -8,6 +8,8 @@ Na kartě **Skály** otevřete **Místní rejstřík skal**. Tlačítko se objev
 
 Počty vyjadřují rozsah tohoto výběru. Uzel označený `route_bottom` dokládá pojmenování v mapové databázi. Z něj nelze určit průběh ani jedinečnou identitu cesty. Chybějící údaje o poloze, obtížnosti, délce, jištění, přístupu a omezeních se nedopočítávají. Rejstřík neobsahuje totožnosti přispěvatelů, poznámky, fotografie, zákresy ani navigaci.
 
+Na serveru s povoleným rejstříkem nese kompaktní odpověď synchronizace pouze příznak `hasLocalIndex`. Ten nevstupuje do uložené kopie. Běžný server bez nastavení příznak neposílá a telefon se na rejstřík nedotazuje.
+
 ## Kontrola před spuštěním
 
 1. V odděleném soukromém adresáři připravte oprávněně získaný snímek Overpass JSON se značkami, členstvím ve vztazích, časem a verzemi. Program nic nestahuje. Vyžaduje samostatnou věcnou kontrolu názvů, členství, původu, datum snímku a kontrolu oprávnění k danému užití.

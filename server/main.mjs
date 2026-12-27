@@ -142,6 +142,9 @@ export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS,repo
       check((failures.get(ip)?.count||0)<20,429)
       const value=req.method==='POST'&&url.pathname==='/api/v1/map'
         ?await map(b):db.tx(()=>route(db,req,url,b,test,registry,restricted))
+      // Enable discovery without carrying any secondary index data into the catalogue.
+      if(restricted&&db.namesRegistry&&req.method==='GET'&&url.pathname==='/api/v1/sync'&&
+        url.searchParams.get('compact')==='1'&&!value.withdrawn)value.hasLocalIndex=true
       res.end(JSON.stringify(value))
     }catch(e) {
       const status=e instanceof ApiError?e.status:500

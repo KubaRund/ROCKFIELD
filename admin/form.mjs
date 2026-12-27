@@ -148,9 +148,10 @@ export function fromHistory(item,revision,currentPhotos){
 }
 
 export function definitionRequest(form,previous){
-  const {id,label,kind,type,unit,choices,source,filter,reason}=Object.fromEntries(new FormData(form))
+  const {id,label,kind,type,unit,choices,source,filter,reason,areaId}=Object.fromEntries(new FormData(form))
   const revision=previous?.revision??0
   const definition={id:id.trim(),label:label.trim(),kind,type,filter:!!filter,revision:revision+1}
+  if(areaId)definition.areaId=areaId
   if(type==='number')definition.unit=unit
   if(['choice','multi','scale'].includes(type))definition.choices=choices.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
   if(type==='scale'){
@@ -159,6 +160,22 @@ export function definitionRequest(form,previous){
     definition.filter=false
   }
   return {definition,revision,reason}
+}
+
+export function itemArea(item,items){
+  for(let n=0;n<4&&item;n++){
+    if(item.kind==='area')return item.id
+    item=items.find(i=>i.id===item.parentId)
+  }
+}
+
+export function conversionRequest(previous,item){
+  const old=previous?.attributes||[],next=item.attributes||[]
+  const removed=old.filter(a=>!next.some(b=>a.definition.id===b.definition.id))
+  const added=next.filter(a=>!old.some(b=>a.definition.id===b.definition.id))
+  if(!removed.length||!added.length)return
+  if(removed.length!==1||added.length!==1)throw Error('Převádějte jednotlivé údaje samostatně.')
+  return {id:item.id,revision:item.revision,from:removed[0].definition.id,attribute:added[0],checkedAt:item.checkedAt}
 }
 
 export function validate(item) {

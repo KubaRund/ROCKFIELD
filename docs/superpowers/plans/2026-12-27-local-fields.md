@@ -8,8 +8,8 @@
 
 ## Kontrolní kroky
 
-- [ ] V `tests/local-fields.test.mjs` ověřit dědění z oblasti, nepovolený zápis, chybnou větev při přímém volání API, zastaralou revizi a ztrátu pověření po změně role.
-- [ ] V `server/definitions.mjs`, `server/admin.mjs`, `server/db.mjs`, `server/catalog.mjs` a `data-quality/catalog.mjs` zavést správu rozsahu a kontrolu rodičů. Spustit `node --test tests/local-fields.test.mjs tests/ciselniky.test.mjs`.
-- [ ] Ověřit pokusy převést hodnoty bez náhledu, s cizím potvrzením, s nezpracovanou ztrátou, neodpovídajícím dokladem a změnou stupnice. Zkontrolovat revizi a nový otisk v registru.
-- [ ] V `server/conversion.mjs` a `server/admin.mjs` vydávat jednorázový náhled před uložením návrhu. V `admin/app.mjs` a `admin/form.mjs` nabídnout správu pověření, výběr oblasti a výslovné zadání a porovnání hodnot.
-- [ ] Ověřit průchod webovým formulářem se dvěma oblastmi a původním API. Spustit cílené testy s prohlížečem a kompletní sadu `node --test`. Aktualizovat [návod](../../ciselniky.md).
+- [x] V `tests/local-fields.test.mjs` ověřit dědění z oblasti, nepovolený zápis, chybnou větev při přímém volání API, zastaralou revizi a ztrátu pověření po změně role.
+- [x] V `server/definitions.mjs`, `server/admin.mjs`, `server/db.mjs`, `server/catalog.mjs` a `data-quality/catalog.mjs` zavést správu rozsahu a kontrolu rodičů. Spustit `node --test tests/local-fields.test.mjs tests/ciselniky.test.mjs`.
+- [x] Ověřit pokusy převést hodnoty bez náhledu, s cizím potvrzením, s nezpracovanou ztrátou, neodpovídajícím dokladem a změnou stupnice. Zkontrolovat revizi a nový otisk v registru.
+- [x] V `server/conversion.mjs` a `server/admin.mjs` vydávat jednorázový náhled před uložením návrhu. V `admin/app.mjs` a `admin/form.mjs` nabídnout správu pověření, výběr oblasti a výslovné zadání a porovnání hodnot.
+- [x] Ověřit průchod webovým formulářem se dvěma oblastmi a původním API. Spustit cílené testy s prohlížečem a kompletní sadu `node --test`. Aktualizovat [návod](../../ciselniky.md).

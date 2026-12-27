@@ -18,6 +18,7 @@ const queue={new:'Nové',assigned:'Převzato',waiting:'Čeká na podklady',forwa
 const label={name:'Název',grade:'Stupeň',scale:'Stupnice',length:'Délka (m)',source:'Zdroj',parentId:'Nadřazený objekt',access:'Přístup',orientation:'Orientace',protection:'Jištění',height:'Výška (m)',width:'Šířka (m)',inclination:'Sklon',terrain:'Terén',material:'Hornina',description:'Popis',surface:'Povrch',descent:'Sestup',approach:'Nástup',routeType:'Typ lezení',checkedAt:'Kontrola',changedAt:'Změna zdroje',expiresAt:'Expirace',aliases:'Aliasy',gradeOrder:'Řazení stupňů',restrictions:'Omezení',photos:'Galerie',rights:'Oprávnění',order:'Pořadí',lat:'Šířka WGS 84',lon:'Délka WGS 84'}
 const rights={online:'Zobrazení',offline:'Offline',print:'Tisk',share:'Sdílení'}
 icons.push('☷')
+icons.push('⇄')
 label.attributes='Další údaje'
 let me,api,state,page='home',area='',q='',record,dirty=false,notifyTimer,busy=false
 let pending,photo=0,line=0,undo=[],zoom=false,locked=false,selectedDraft='',caseId='',status=''
@@ -51,6 +52,7 @@ function go(p,i){
  if(i||dirty)replace(i||item(record?.id)||scoped()[0])
  dirty=false;pending=null;page=p;status=''
  if(p==='collections')return reload()
+ if(p==='merges')return reload()
  if(p==='offline'&&can('packages'))return loadDistribution()
  render()
  window.scrollTo(0,0)
@@ -92,6 +94,7 @@ function login(){
 async function reload(){
  const next=await api('/state')
  if(page==='collections'&&own()&&next.restricted)next.editorial=await api('/collections')
+ if(page==='merges'&&own()&&next.restricted)next.merging=await api('/merges')
  state=next;if(area&&!item(area))area=""
  if(!dirty)replace(item(record?.id)||scoped()[0])
  if(page==='offline'&&can('packages'))return loadDistribution()
@@ -117,6 +120,9 @@ function render(){
  if(own()&&restricted())pages.collections='Kolekce'
  else delete pages.collections
  views.collections=collectionPage
+ if(own()&&restricted())pages.merges='Duplicity'
+ else delete pages.merges
+ views.merges=mergePage
  const content=views[page]()
  shell.innerHTML=`<nav aria-label="Správa">${brand}
  ${Object.keys(pages).map((p,n)=>allowed(p)?btn('<span aria-hidden="true">'+icons[n]+'</span>'+pages[p],()=>go(p),page===p?'on':''):'').join('')}
@@ -936,6 +942,87 @@ function audit(){
  <label>Činnost<select name="kind">${opt({'':'Všechny činnosti',...select},auditAction)}</select></label>
  <button class="primary">Filtrovat</button>${btn('Vyčistit',()=>{auditQuery=auditAction='';render()})}</form>`
  return panel('Protokol vydání a přístupů',controls+empty('Záznamů · '+rows.length)+list(rows.map(a=>row('<code>'+e(a.actor)+' · '+e(a.action)+' · '+e(a.target)+'</code><p>'+e(a.reason)+'</p>',date(a.at)))))
+}
+function mergePage(){
+ const data=state.merging
+ if(!data||data.version!==state.version)return note('Obnovte přehled před dalším rozhodnutím.')
+ const ids=new Set(data.eligibleIds)
+ const records=scoped().filter(r=>ids.has(r.id))
+ const form=pending??={source:'',target:'',reason:''}
+ const source=item(form.source)
+ const targets=source?state.items.filter(x=>ids.has(x.id)&&x.kind===source.kind&&
+   x.parentId===source.parentId&&x.id!==source.id):[]
+ const describe=id=>ids.has(id)?item(id).name+' · '+id:id
+ const choices=rows=>Object.fromEntries(rows.map(x=>[x.id,kinds[x.kind]+' · '+describe(x.id)]))
+ const reason=()=>{
+   if(!form.reason.trim())throw Error('Uveďte důvod rozhodnutí.')
+   return form.reason.trim()
+ }
+ const compare=async entry=>{
+   const {source,target}=entry||form
+   if(!source||!target)throw Error('Vyberte dva různé záznamy.')
+   const preview=await api('/merges',{action:'preview',version:data.version,source,target})
+   pending={source,target,reason:'',preview,entry}
+   render()
+ }
+ const decide=(entry,action,title)=>{
+   const {id,revision,fingerprint}=entry
+   const why=reason()
+   if(confirm(title+' · '+entry.source+' → '+entry.target+'?'))
+     return send('/merges',{id,revision,fingerprint,action,version:data.version,reason:why})
+ }
+ const pick=panel('Vybrat dvojici',note('Sloučení zachová obě původní ID, jejich obsah a odkazy. Položky musí mít shodný typ i rodiče. Shodu musí doložit registr a potvrdit jiný vlastník.')+
+   (records.length?'<div class="stack"><label>Duplicitní záznam<select '+bind(el=>{
+     pending={source:el.value,target:'',reason:''};render()
+   },'change')+'>'+opt({'':'Vyberte záznam',...choices(records)},form.source)+'</select></label>'+
+     '<label>Hlavní záznam<select '+bind(el=>{
+       pending={source:form.source,target:el.value,reason:''};render()
+     },'change')+'>'+opt({'':'Vyberte cíl',...choices(targets)},form.target)+'</select></label>'+
+     (source&&!targets.length?empty('Tento záznam nemá přípustný protějšek.'):btn('Porovnat záznamy',()=>compare()))+'</div>':
+     empty('Ve výběru nejsou ověřené podklady.')))
+ const {preview:p,entry}=form
+ const fields={...label,id:'ID',kind:'Typ',revision:'Revize',rights:'Oprávnění',visibility:'Poloha',position:'Poloha',verified:'Ověřeno'}
+ const value=x=>x==null?'Bez údaje':e(typeof x==='object'?JSON.stringify(x):String(x))
+ function review(){
+   if(!p)return ''
+   const {descendants,collections,packages,topo,tasks,drafts,reports}=p.impact
+   const submit=()=>{
+     const why=reason()
+     if(confirm('Předat porovnanou dvojici ke schválení?'))
+       return send('/merges',{action:'submit',version:data.version,source:p.source,target:p.target,fingerprint:p.fingerprint,reason:why})
+   }
+   const action=p.conflicts.length?note('Rozpor vyžaduje opravu a novou kontrolu podkladů · '+
+     p.conflicts.map(k=>e(fields[k]||k)).join(', ')):
+     !entry?btn('Předat ke schválení',submit,'primary'):
+     entry.fingerprint!==p.fingerprint?note('Podklady se změnily. Zamítněte návrh a porovnejte znovu.'):
+     entry.author===me.username?empty('Čeká na jiného vlastníka.'):
+     btn('Potvrdit sloučení',()=>decide(entry,'approve','Potvrdit sloučení'),'primary')
+   const diff=p.fields.filter(x=>x.different).map(x=>'<div class="soft"><strong>'+e(fields[x.key]||x.key)+
+     '</strong><div class="grid"><div>'+value(x.left)+'</div><div>'+value(x.right)+'</div></div></div>')
+   return panel('Rozdíly a dopady','<div class="stack">'+
+     '<div class="grid"><strong>Původní · '+e(describe(p.source))+' · r'+p.sourceRevision+'</strong>'+
+     '<strong>Hlavní · '+e(describe(p.target))+' · r'+p.targetRevision+'</strong></div>'+diff.join('')+
+     empty('Beze změny · '+p.fields.filter(x=>!x.different).map(x=>e(fields[x.key]||x.key)).join(', '))+
+     '<p>Potomci · '+descendants+' · Linie topo · '+topo+' · Kolekce · '+collections+' · Balíčky · '+packages+
+     '<br>Úkoly · '+tasks+' · Rozpracované návrhy · '+drafts+' · Hlášení · '+reports+'</p>'+
+     '<code>'+e(p.fingerprint)+'</code>'+action+'</div>')
+ }
+ const history=data.cases.map(record=>{
+   const {id,source,target,version,fingerprint}=record
+   const title={pending:'Čeká na schválení',active:record.effective?'Sloučeno':'Vazba pozastavena',rejected:'Zamítnuto',revoked:'Odvoláno'}
+   const unresolved=record.status==='pending'
+   return row('<strong>'+e(describe(source))+' → '+e(describe(target))+'</strong><br>'+badge(title[record.status])+
+     ' · v'+version+' · r'+record.revision+' · '+date(record.updatedAt)+
+     '<details><summary>Identifikace pro nezávislou kontrolu</summary><code>'+
+     e(JSON.stringify({id,source,target,version,fingerprint}))+'</code></details>',
+     '<div class="tools">'+(unresolved&&version===data.version&&ids.has(source)&&ids.has(target)?
+       btn('Porovnat návrh',()=>compare(record)):'')+
+     (unresolved?btn('Zamítnout návrh',()=>decide(record,'reject','Zamítnout návrh'),'danger'):'')+
+     (record.status==='active'?btn('Zrušit sloučení',()=>decide(record,'revoke','Zrušit sloučení'),'danger'):'')+'</div>')
+ })
+ return '<div class="stack">'+pick+
+   panel('Rozhodnutí','<label>Důvod rozhodnutí<input maxlength="500" value="'+e(form.reason)+'" '+
+     bind(el=>form.reason=el.value,'input')+'></label>')+review()+panel('Historie sloučení',list(history))+'</div>'
 }
 function collectionPage(){
  const data=state.editorial

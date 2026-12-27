@@ -324,8 +324,44 @@ function showCollections(){
   },{once:true})
   return refresh()
 }
+function liveMerges(){
+  if(guide.withdrawn||!guide.merges?.length)return []
+  const rows=new Map(guide.items.filter(x=>!x.stale).map(x=>[x.id,x]))
+  return guide.merges.filter(link=>Date.now()<Date.parse(link.until)&&
+    rows.get(link.source)?.revision===link.sourceRevision&&rows.get(link.target)?.revision===link.targetRevision)
+}
+function mergeNavigation(chain){
+  const links=liveMerges()
+  return chain.flatMap(item=>links.filter(link=>link.source===item.id||link.target===item.id).map(link=>{
+    const original=link.source===item.id
+    const other=find(original?link.target:link.source)
+    const open=()=>{
+      if(!liveMerges().includes(link))return toast('Vazba již není k dispozici.')
+      if(other.kind==='route')return openRoute(other.id)
+      filters={scope:other.id}
+      go(1)
+    }
+    return box('noPrint',fine('Sloučeno · '+item.name),
+      btn((original?'Hlavní záznam · ':'Původní záznam · ')+other.name,open,'chip'))
+  }))
+}
 function list(inMap=false){
   const results=filtered()
+  const matching=new Map(results.map(r=>[r.id,r]))
+  const grouped=new Map(),secondary=new Set()
+  for(const {source,target} of liveMerges()){
+    // A name search or an old bookmark must still find the original record.
+    if(!matching.has(source)||!matching.has(target))continue
+    if(!grouped.has(target))grouped.set(target,[])
+    grouped.get(target).push(matching.get(source))
+    secondary.add(source)
+  }
+  const primary=results.filter(r=>!secondary.has(r.id))
+  const rows=r=>{
+    const others=grouped.get(r.id)
+    return others?[routeRow(r),el('details',{},el('summary',{},'Další záznamy · '+others.length),
+      others.map(routeRow))]:routeRow(r)
+  }
   const rocks=byKind('rock').filter(k=>results.some(r=>r.parentId===k.id))
   return box('results',!inMap&&[
     search(),box('chips',byKind('area').map(a=>btn(a.name,()=>{
@@ -334,7 +370,7 @@ function list(inMap=false){
     group(['Seznam','Fotografie','Porovnat'],mode,i=>{mode=i;render()}),chips(),
     box('rf-action-row',btn([icon('warn'),'Přehled omezení'],restrictionOverview,'chip'),
       guide.online&&!guide.withdrawn&&btn('Redakční kolekce',showCollections,'chip')),
-    mode===2&&compare(),row(fine('CESTY · '+results.length),btn(choosing?'Dokončit výběr':'Vybrat ✓',()=>{choosing=!choosing;render()})),
+    mode===2&&compare(),row(fine('CESTY · '+primary.length),btn(choosing?'Dokončit výběr':'Vybrat ✓',()=>{choosing=!choosing;render()})),
     selected.length>0&&card(row('Výběr · '+selected.length,btn('Zrušit',()=>{selected=[];render()})),
       box('chips',selected.map(id=>btn((find(id)?.name||'Nedostupné')+' ×',()=>{selected=selected.filter(x=>x!==id);render()}))),
       row(btn('Do plánu',()=>personal.addTrip(selected)),btn('Uložit offline',()=>go(2))))],
@@ -343,7 +379,7 @@ function list(inMap=false){
       const sector=find(rock.parentId)
       return box('card rf-rock',row(box('',fine(sector?.name),title(rock.name)),personal.bookmark(rock)),
         !inMap&&warning(),!inMap&&mode===1&&photoPanel(rock),
-        results.filter(r=>r.parentId===rock.id).map(routeRow))
+        primary.filter(r=>r.parentId===rock.id).map(rows))
     }),inMap?btn('Celý seznam',()=>go(1)):btn('Uložit offline',()=>go(2),'float'))
 }
 
@@ -393,6 +429,7 @@ function detail(r){
     box('rf-on-paper',area.name+' / '+sector.name+' / '+rock.name),
     box('row rf-title',el('h1',{},r.name),grade(r)),
     caution,
+      mergeNavigation(chain),
     !current&&fine(guide.online?'Aktuálnost údajů nelze ověřit.':'Bez připojení · aktuálnost nelze ověřit.'),
     box('rf-facts',box('noPrint',photoPanel(rock,r)),
       box('rf-fields',info('Přístup',access??'Neověřeno',rock.access!=null?rock:sector),info('Jištění',current?r.protection:'Neověřeno',r),
@@ -486,7 +523,8 @@ let updating=false
 let expiryTimer
 function updateGuide(raw,force=false){
   const next=visibleGuide(regionalView(raw))
-  const changed=guide.region?.id!==next.region?.id||guide.withdrawn!==next.withdrawn||guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
+  const changed=JSON.stringify(guide.merges)!==JSON.stringify(next.merges)||
+    guide.region?.id!==next.region?.id||guide.withdrawn!==next.withdrawn||guide.version!==next.version||guide.online!==next.online||guide.items.length!==next.items.length||
     next.items.some((x,i)=>{
       const old=guide.items[i]
       return x.id!==old.id||x.revision!==old.revision||x.stale!==old.stale||
@@ -511,6 +549,7 @@ function updateGuide(raw,force=false){
     if(value>now)deadline=Math.min(deadline,value)
   }
   watch(raw.reviewAt)
+  for(const link of raw.merges||[])watch(link.until)
   for(const item of raw.items){
     watch(item.expiresAt)
     for(const rule of item.restrictions||[]){watch(rule.from);watch(rule.until);watch(rule.reviewAt)}

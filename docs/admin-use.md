@@ -57,4 +57,12 @@ Verze 0.3 přidává [číselníky a vlastní pole](ciselniky.md), [hromadnou ob
 
 Ve verzi 0.4 lze správu místních definic samostatně svěřit konkrétní osobě pro jednu oblast. Převod údaje na jiné pole vyžaduje náhled ztrát a nové schválení. [Redakční kolekce](kolekce.md) umožňují sestavit výběr cest a ověřit jej před publikací. [Moderace](moderace.md) odděluje odpověď oznamovateli od poznámek správce a evidence práv k neveřejné příloze.
 
-Oproti úplné studii D13 zbývá například hromadná změna typu pole, slučování duplicit se zachováním všech odkazů, přesnější vymezení práv na úrovni jednotlivých polí a provozní ověření identity. Nezávislé posouzení dokladů nelze nahradit vyplněním formuláře.
+## Redakce ve verzi 0.5
+
+- [Duplicity](slucovani.md) se propojí až po porovnání, souhlasu dalšího vlastníka a nezávislém doložení shody. Vazbu lze odvolat. Každé ID zůstává dohledatelné.
+- [Přístup k polím](opravneni.md) může vlastník zúžit podle oblasti a role. Změnu provede po novém ověření. V režimu omezených polí zůstává dostupné vlastní zabezpečení.
+- [Dávkový převod](davkove-prevody.md) pracuje až se 100 položkami. Vyžaduje ruční kontrolu cílových hodnot a nové schválení každého návrhu.
+- [Zabezpečení a zálohy](bezpecnost.md) popisují změnu hesla, ověřovací aplikaci, ukončení ostatních relací a obnovu obsahu do oddělené pozastavené databáze.
+- Při ovládání klávesnicí lze přeskočit navigaci, přejít na nadpis stránky a vrátit se z chyby k poli. Ověření pokrývá [test klávesnice](../tests/admin-keyboard.test.mjs).
+
+Před ostrým provozem zbývá ověřit identity správců, nastavit provozní postupy obnovy a zajistit oprávněnou kontrolu zdrojů. Nezávislé posouzení dokladů nelze nahradit vyplněním formuláře.

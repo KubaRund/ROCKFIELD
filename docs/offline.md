@@ -1,4 +1,4 @@
-# ROCKFIELD 0.4 · telefon, offline balíčky a soukromí
+# ROCKFIELD 0.5 · telefon, offline balíčky a soukromí
 
 ## Práce bez účtu
 
@@ -20,6 +20,8 @@ V jednom okamžiku je aktivní jeden výběr. Používá společnou kopii povole
 Pokud se místní výběr poškodí, aplikace jej skryje. Až po samostatném ověření úplné kopie nabídne **Vrátit se ke společné kopii**.
 
 Předvolby filtrů uchovávají vaše názvy a hledané texty. Zvolená obtížnost a vlastní pole katalogu se ukládají jen jako otisky. Při použití se porovnají s dostupnými hodnotami. Nedostupná podmínka zablokuje výsledky, dokud ji neodeberete.
+
+[Sloučené záznamy](slucovani.md) se propojí i v povolené místní kopii, pokud mají obě revize i vazba platné oprávnění pro offline použití. Původní odkazy i zápisy zůstanou zachované. [Místní rejstřík názvů](rejstrik.md) vždy vyžaduje spojení a do této kopie nepatří.
 
 ## Kontrola vydání
 

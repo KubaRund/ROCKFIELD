@@ -1,6 +1,6 @@
-# Stav místní testovací verze 0.4.0
+# Stav místní testovací verze 0.5.0
 
-Android, mobilní web, redakce a server se SQLite běží místně. **Katalog zůstává prázdný.** Žádné skutečné skály, cesty, obrázky ani zákresy nebyly převzaty. ČÚZK poskytuje na vyžádání skutečný topografický výřez a výškový model. Nejde o potvrzení přístupu.
+Android, mobilní web, redakce a server se SQLite běží místně. **Vydaný katalog zůstává prázdný.** Volitelný [místní rejstřík názvů](rejstrik.md) odděluje výběr z OpenStreetMap od vydaných dat. Neobsahuje parametry tras, souřadnice, obrázky ani zákresy. ČÚZK poskytuje na vyžádání skutečný topografický výřez a výškový model. Nejde o potvrzení přístupu.
 
 [Přejímka sestavení](overeni.md) shrnuje kontroly na Androidu, v prohlížeči a nad místním rozhraním včetně shody souborů APK se zdroji.
 
@@ -71,6 +71,14 @@ Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí kon
 - [Moderace](moderace.md) rozlišuje oznámení, doplnění a výsledek pro autora. Přidělení případu nedává automaticky přístup k příloze. Provoz bez samostatného registru nepřijme fotografie hlášení.
 - [Deník](offline.md) ověřuje verzi výběru před výmazem na serveru. Starší textová poznámka se načte i bez data a cesty. Aplikace zobrazuje v profilu číslo instalovaného APK.
 
+## Doplňky ve verzi 0.5
+
+- [Oprávnění k polím](opravneni.md) vynucuje server i v omezeném formuláři. [Vratné sloučení](slucovani.md) propojí shodné záznamy stejného typu se společným rodičem. Původní ID, jejich vazby a historie zůstávají. Rozdílné věcné údaje vyžadují nejprve samostatnou opravu. Kontroly pokrývají `admin/field-access`, `server/field-access` a `server/merges`.
+- [Převod polí](davkove-prevody.md) umí výběr do 100 položek s náhledem ztrát, ručním ověřením hodnot a následnou kontrolou změn. Stupnice se nepřevádějí. Ověřují `batch-conversion` a `server/batch-conversion`.
+- [Přihlášení](bezpecnost.md) umožňuje volitelné časové kódy, změnu hesla a zrušení relací. Šifrovaná záloha obnovuje vydané položky a definice do nové pozastavené databáze, bez účtů a osobních zápisů. Ověřují `server/identity`, `server/backup` a `server/registry`.
+- Ovládání klávesnicí ověřuje `admin-keyboard`. [Tisk](tisk.md) kontroluje vydání i všechny předky a vytváří samostatný textový list. Test `print` ověřuje PDF A4 v prohlížeči.
+- Schválené místo bez vydaných cest se zobrazí se zdrojem a upozorněním. Samostatný rejstřík uvádí původ každého názvu i počty. Výběr se nezapisuje do aplikace pro použití bez sítě. Kontrolují `guide-entry` a `server/names`.
+
 ## Co brání plnému vydání
 
-Dosud chybí doložený lezecký obsah a jeho nezávislí správci. V D13 zbývá například slučování duplicit se zachováním všech odkazů a jemnější oprávnění pro jednotlivá pole. Převody hodnot jsou ruční a jednotlivé. Zkoušky na fyzickém telefonu, přístupnost s TalkBack, GPS v terénu, systémový tisk, správa identit a druhého faktoru, bezpečnost provozu, uchování a výmaz záloh zůstávají otevřené. Změny obsahu neinstalují APK. Novou verzi instaluje uživatel. Produkční služba ani vydání v obchodě nebyly zřízeny.
+Dosud chybí schválený lezecký obsah a jeho nezávislí správci. Zkoušky na fyzickém telefonu, přístupnost s TalkBack, GPS v terénu, systémový tisk, provozní ověření identit, obnova přístupu po ztrátě ověřovače, správa serveru a pravidla uchování i výmazu záloh zůstávají otevřené. Změny obsahu neinstalují APK. Novou verzi instaluje uživatel. Produkční služba ani vydání v obchodě nebyly zřízeny.

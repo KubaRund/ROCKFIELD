@@ -2,7 +2,7 @@
 
 Node 24. Spustit v kořeni pomocí `node server/main.mjs`. Výchozí úložiště je `.local/rockfield.sqlite`. Nový server startuje s prázdným katalogem. Testovací záznamy existují pouze v izolovaných testech. Server odmítne otevřít testovací databázi v běžném režimu.
 
-Pro lokální zkoušku správce vytvoří obsluha z důvěryhodné konzole příkazem `node server/manage.mjs create jmeno owner` nebo `node server/manage.mjs create jmeno editor oblastID`. Náhodné heslo se ukáže jednou. Druhý krok pro test poskytuje `node server/manage.mjs otp jmeno`. Jednorázový šestimístný kód má platnost dvě minuty. Konzole musí zůstat oddělená od klienta. Před nasazením je nezbytné zavést skutečný nezávislý druhý faktor a správu identit.
+Pro lokální zkoušku správce vytvoří obsluha z důvěryhodné konzole příkazem `node server/manage.mjs create jmeno owner` nebo `node server/manage.mjs create jmeno editor oblastID`. Náhodné heslo se ukáže jednou. Druhý krok pro test poskytuje `node server/manage.mjs otp jmeno`. Jednorázový šestimístný kód má platnost dvě minuty. Konzole musí zůstat oddělená od klienta. Místo konzolových kódů lze zapnout [samostatnou ověřovací aplikaci](bezpecnost.md). Tentýž návod popisuje změnu hesla, odhlášení dalších relací a zálohu do nové databáze přes `RF_DB_PATH`. Před nasazením zůstává potřeba ověřit skutečné identity a zajistit jejich správu.
 
 ## Povinná kontrola vydání
 
@@ -40,7 +40,7 @@ Například při současné změně délky a názvu je možné schválit obě po
 - Server poslouchá na loopback portu 8787. Přenáší JSON, nejvýše 10 MiB na žádost. Snímky PNG/JPEG do 2 MiB včetně kódování. Kontroluje základní strukturu a blokuje vybrané části se soukromými metadaty. Úplná validace a dekódování každého souboru nejsou součástí tohoto serveru.
 - Převod mezi oblastmi, sloučení objektů a vlastní číselníky se nenabízejí. Archivace odpojuje podstrom a ruší připojené linie a oprávnění. Soubory ve starších revizích přitom zůstávají uložené.
 - Lokální úložiště vyžaduje soukromý adresář a ochranu disku. Synchronizovaný deník není koncově šifrovaný. Účet i deník lze odstranit po novém ověření heslem. Server nevytváří zálohy. Změny na odpojeném zařízení mohou být zastaralé.
-- Před veřejným provozem je nutné vyřešit identitu, samostatný druhý faktor, omezení provozu, revokaci a dobu uchování včetně záloh a bezpečný přenos. Tento testovací server nepřipojujte přímo k veřejné síti.
+- Před veřejným provozem je nutné ověřit identity, připravit obnovu přístupu ke druhému faktoru, omezení provozu, revokaci a dobu uchování včetně záloh a bezpečný přenos. Tento testovací server nepřipojujte přímo k veřejné síti.
 
 Automatické testy spustíte příkazem `node --test server/*.test.mjs`. Testy oprávnění používají izolované simulace v `server/registry.test.mjs` a `server/control.test.mjs`.
 

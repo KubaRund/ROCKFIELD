@@ -124,7 +124,21 @@ export async function checkCache(snapshot){
   }
   return copy
 }
+export async function restoreCache(snapshot){
+  let copy
+  try{copy=await checkCache(snapshot)}
+  catch(error){
+    if(!snapshot.region||!snapshot.integrity)throw error
+    // A damaged regional mask must not silently expand the visible catalogue.
+    copy=await checkCache({...snapshot,region:undefined,regionBlocked:true,queue:[],paused:true})
+    if(copy.expired)throw error
+  }
+  if(copy.integrity&&!copy.expired)await verifyOffline(copy,copy.integrity)
+  return copy
+}
+let disconnections=0
 export function disconnect(){
+  disconnections++
   guide=permitted(guide)
   return guide
 }
@@ -199,6 +213,7 @@ function projectRegion(snapshot,region){
     x.photos.map(p=>region.withTopo?p:{...p,lines:[]})}))
 }
 export function regionalView(snapshot){
+  if(snapshot.regionBlocked)return {...snapshot,items:[]}
   if(snapshot.online||!snapshot.region)return snapshot
   const r=snapshot.region
   const items=snapshot.version===r.version&&Array.isArray(r.areaIds)?projectRegion(snapshot,r):[]
@@ -252,20 +267,21 @@ export function refreshGuide(){
 }
 async function refresh(){
   if(!getBase())return guide
+  const generation=disconnections
   if(!loaded){
     try{
-      const copy=await checkCache(await disk()||blank())
-      if(copy.integrity&&!copy.expired)await verifyOffline(copy,copy.integrity)
+      const copy=await restoreCache(await disk()||blank())
       guide=copy;loaded=true;paused=copy.paused===true
     }catch{lastError='Nelze ověřit úložiště.'}
   }
   if(active)return guide
   let next,received=false
   try{
-    const since=guide.online&&!guide.withdrawn?guide.version:0
+    const before=guide
+    const since=before.online&&!before.withdrawn?before.version:0
     const delta=await request('/sync?since='+since+'&lite=1&compact=1')
     received=true
-    next=merge(since&&!delta.withdrawn?guide:blank(),delta)
+    next=merge(since&&!delta.withdrawn?before:blank(),delta)
     next.withdrawn=!!delta.withdrawn
     if(next.withdrawn)paused=true
     next.paused=paused
@@ -298,7 +314,14 @@ async function refresh(){
             r.id===next.region.id&&r.hash===next.region.hash&&r.version===next.version)
         }catch{ /* A stale regional selection must not start new downloads. */ }
       }
-      if(!eligible)clearRegion(next)
+      if(!eligible&&generation===disconnections)clearRegion(next)
+      if(!guide.region)clearRegion(next)
+    }
+    if(generation!==disconnections){
+      // Apply verified withdrawals but never restore online-only fields after a disconnect.
+      if(!next.withdrawn&&next.version===guide.version)return guide
+      if(next.region)clearRegion(next)
+      next=permitted(next)
     }
   }catch(e){
     if(received){
@@ -434,6 +457,17 @@ export function offlineView(container,snapshot,selectedIds,onChange){
   }
   const local=permitted(snapshot)
   const regional=card(node('h3','Vydání podle oblastí'))
+  if(snapshot.regionBlocked)regional.append(
+    node('p','Vybranou oblast nelze ověřit. Společná kopie prošla samostatnou kontrolou.'),
+    button('Vrátit se ke společné kopii',async()=>{
+      const current=guide
+      if(!current.regionBlocked||!current.integrity)throw Error('Aktualizujte katalog.')
+      await verifyOffline(current,current.integrity)
+      if(guide!==current)throw Error('Katalog se změnil.')
+      delete current.regionBlocked
+      await disk(current)
+      onChange()
+    }))
   if(snapshot.region){
     const r=snapshot.region
     const names=local.items.filter(x=>x.kind==='area'&&r.areaIds.includes(x.id)).map(x=>x.name)
@@ -469,11 +503,11 @@ export function offlineView(container,snapshot,selectedIds,onChange){
   status.setAttribute('role','status')
   const mb=n=>(n/1048576).toLocaleString('cs',{maximumFractionDigits:3})+' MB'
   const test=button('Vyzkoušet bez sítě',async()=>{
-    const copy=await checkCache(await disk()||blank())
-    if(copy.integrity&&!copy.expired)await verifyOffline(copy,copy.integrity)
+    const copy=regionalView(await restoreCache(await disk()||blank()))
+    if(copy.regionBlocked)throw Error('Vybranou oblast nelze ověřit.')
     const missing=[]
     for(const item of copy.items.filter(x=>x.kind==='rock')){
-      if(!item.photos.length)missing.push(item.name+' · bez fotografie')
+      if(!item.photos.length&&(!copy.region||copy.region.withMedia))missing.push(item.name+' · bez fotografie')
       for(const p of item.photos){
         if(!p.src){missing.push(item.name+' · chybí snímek');continue}
         const image=new Image()

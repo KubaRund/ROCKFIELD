@@ -156,6 +156,48 @@ test('mobile entry · internal API fixtures only',{skip:!process.env.RF_PLAYWRIG
     assert.doesNotMatch(await dialog.innerText(),/Doložené omezení/)
   })
 
+  await scenario('disconnect during a pending sync cannot restore an online-only row',async({p,button})=>{
+    await button('Skály').click()
+    await p.getByText('TEST druhá',{exact:false}).first().waitFor()
+    await p.route('**/api/v1/sync?*',async route=>{
+      await p.evaluate(()=>window.dispatchEvent(new Event('offline')))
+      await route.fallback()
+    })
+    await p.evaluate(async()=>{
+      const {refreshGuide}=await import('./offline.mjs')
+      window.dispatchEvent(new Event('online'))
+      await refreshGuide()
+    })
+    assert.equal(await p.evaluate(async()=>(await import('./offline.mjs')).loadGuide().online),false)
+    assert.doesNotMatch(await p.locator('main').innerText(),/TEST druhá/)
+  })
+
+  await scenario('unavailable values disappear from saved and active filters without widening results',async({p,button,rows,publish,refresh})=>{
+    const row=rows[4]
+    row.attributes=[{source:row.source,verified:true,checkedAt,definition:{
+      id:'test',revision:1,kind:'route',filter:true,label:'TEST'},value:'TEST online'}]
+    publish(row)
+    await refresh()
+    await button('Skály').click()
+    await button('Filtry').click()
+    await button('TEST online').click()
+    await p.getByPlaceholder('Název předvolby').fill('TEST uložené')
+    await button('Uložit filtr jako předvolbu').click()
+    await button('TEST uložené').waitFor()
+    await button(/Zobrazit · 1/).click()
+    await p.context().setOffline(true)
+    await p.getByText('Nedostupná podmínka ×').waitFor()
+    assert.doesNotMatch(await p.locator('main').innerText(),/TEST online/)
+    await button('Vymazat').click()
+    await button('Filtry').click()
+    await button('TEST uložené').click()
+    await p.getByText('Nedostupná podmínka ×').waitFor()
+    assert.match(await p.locator('main').innerText(),/Žádné výsledky/)
+    assert.equal(await p.evaluate(()=>JSON.stringify(localStorage).includes('TEST online')),false)
+    await button('Nedostupná podmínka ×').click()
+    assert.match(await p.locator('main').innerText(),/Žluťoučký/)
+  })
+
   await scenario('comparison hides disputed protection but keeps current values',async({p,button})=>{
     await button('Skály').click()
     await button('Porovnat').click()

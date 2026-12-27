@@ -18,7 +18,79 @@ const attributes=i=>!i.stale&&Array.isArray(i.attributes)?i.attributes.filter(a=
   a.definition?.kind===i.kind&&a.value!=null):[]
 const values=a=>Array.isArray(a.value)?a.value:[a.value]
 const fieldKey=d=>d.id+':'+d.revision
+// Presets refer to choices, never to a stored copy of editorial field values.
+const reference=async tuple=>{
+  const data=new TextEncoder().encode(JSON.stringify(tuple))
+  const hash=await crypto.subtle.digest('SHA-256',data)
+  return [...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,'0')).join('')
+}
+function options(){
+  const grades=new Set(),fields=new Map(),limits=new Map()
+  for(const item of guide.items){
+    if(item.kind==='route'){
+      grades.add(gradeKey(item))
+      for(const value of item.gradeOrder||[]){
+        grades.add(gradeKey({...item,grade:value}))
+        limits.set(JSON.stringify([item.scale,value]),[item.scale,value])
+      }
+    }
+    for(const a of attributes(item))if(a.definition.filter){
+      const key=fieldKey(a.definition)
+      for(const value of values(a))fields.set(JSON.stringify([key,value]),[key,value])
+    }
+  }
+  return {grades,fields,limits}
+}
+function reconcile(selection){
+  if(!selection.attributes&&!selection.grades&&!selection.range)return
+  const {grades,fields,limits}=options()
+  function keep(ok){if(!ok)selection.unavailable=true;return ok}
+  if(selection.grades)selection.grades=selection.grades.filter(g=>keep(grades.has(g)))
+  for(const [key,values] of Object.entries(selection.attributes||{})){
+    selection.attributes[key]=values.filter(v=>keep(fields.has(JSON.stringify([key,v]))))
+  }
+  if(selection.range){
+    const [scale,...bounds]=selection.range
+    if(!keep(bounds.every(v=>limits.has(JSON.stringify([scale,v])))))delete selection.range
+  }
+}
+async function encodePreset({grades=[],attributes={},range,...other}){
+  const choices=[...grades.map(g=>['grade',g]),
+    ...Object.entries(attributes).flatMap(([k,vs])=>vs.map(v=>['field',k,v]))]
+  if(range)choices.push(['limit',range[0],range[1]],['limit',range[0],range[2]])
+  return {...other,refs:await Promise.all(choices.map(reference))}
+}
+async function decodePreset({refs,...rest}){
+  const result={...rest,attributes:{},grades:[]}
+  if(!Array.isArray(refs))return {...result,unavailable:true}
+  const {grades,fields,limits}=options()
+  const choices=[...[...grades].map(g=>['grade',g]),...[...fields.values()].map(v=>['field',...v]),
+    ...[...limits.values()].map(v=>['limit',...v])]
+  const index=new Map()
+  for(let i=0;i<choices.length;i+=100){
+    await Promise.all(choices.slice(i,i+100).map(async v=>index.set(await reference(v),v)))
+  }
+  const bounds=[]
+  for(const ref of refs){
+    const [type,key,value]=index.get(ref)||[]
+    if(type==='grade')result.grades.push(key)
+    else if(type==='field')(result.attributes[key]??=[]).push(value)
+    else if(type==='limit')bounds.push([key,value])
+    else result.unavailable=true
+  }
+  if(bounds.length===2&&bounds[0][0]===bounds[1][0])result.range=[bounds[0][0],bounds[0][1],bounds[1][1]]
+  else if(bounds.length)result.unavailable=true
+  reconcile(result)
+  return result
+}
+async function migratePresets(){
+  const old=read('presets',[])
+  if(!old.some(p=>!p.filters?.refs))return
+  const updated=await Promise.all(old.map(async p=>p.filters?.refs?p:{name:p.name,filters:await encodePreset(p.filters||{})}))
+  save('presets',updated)
+}
 function filtered(selection=filters){
+  if(selection.unavailable)return []
   const rows=routes(guide.items,selection)
   const conditions=Object.entries(selection.attributes||{}).filter(([,v])=>v.length)
   if(!conditions.length)return rows
@@ -128,16 +200,20 @@ function showFilters(){
     return choice
   })),custom,row(btn('Vymazat',()=>{close();reset()}),apply),
     title('Rozmezí obtížnosti'),ranges.map(a=>a.node),
-    title('Moje předvolby'),name,btn('Uložit filtr jako předvolbu',()=>{
-      if(name.value.trim())save('presets',[{name:name.value,filters},...saved].slice(0,30))
-      showFilters()
-    }),saved.map((p,i)=>row(btn(p.name,()=>{filters=p.filters;close();render()}),
+    title('Moje předvolby'),name,btn('Uložit filtr jako předvolbu',async()=>{
+      if(name.value.trim())save('presets',[{name:name.value,filters:await encodePreset(filters)},...saved].slice(0,30))
+      if(modal.open&&name.isConnected)showFilters()
+    }),saved.map((p,i)=>row(btn(p.name,async()=>{
+      const chosen=await decodePreset(p.filters)
+      if(modal.open&&name.isConnected){filters=chosen;close();render()}
+    }),
       btn('×',()=>{saved.splice(i,1);save('presets',saved);showFilters()},'','Smazat předvolbu'))))
 }
 function chips(){
   const remove=(text,fn)=>btn(text+' ×',()=>{fn();render()},'chip')
   const all=byKind('route')
   const missing=(filters.grades||[]).filter(g=>!all.some(r=>gradeKey(r)===g))
+  if(filters.unavailable)missing.push('údaj již není k dispozici')
   if(filters.scope&&!find(filters.scope))missing.push('oblast nebo sektor')
   if(filters.rocks?.some(id=>!find(id)))missing.push('skála ve výřezu')
   if(filters.range){
@@ -147,6 +223,7 @@ function chips(){
   }
   return box('chips',btn([icon('layers'),'Filtry'],showFilters),
     !!missing.length&&box('warning','Nedostupné podmínky · '+missing.join(', ')),
+    filters.unavailable&&remove('Nedostupná podmínka',()=>delete filters.unavailable),
     (filters.grades||[]).map(g=>remove(g,()=>filters.grades=filters.grades.filter(x=>x!==g))),
     Object.entries(filters.attributes||{}).map(([k,opts])=>opts.map(v=>remove(k.split(':')[0]+' · '+v,
       ()=>filters.attributes[k]=opts.filter(x=>x!==v)))),
@@ -337,7 +414,7 @@ function renderPage(){
   if(tab===0){
     const selectRocks=ids=>{filters.rocks=ids;render()}
     const matches=new Set(filtered({...filters,rocks:undefined}).map(r=>r.parentId))
-    const restricted=filters.scope||filters.query||filters.range||filters.grades?.length||Object.values(filters.attributes||{}).some(v=>v.length)
+    const restricted=filters.unavailable||filters.scope||filters.query||filters.range||filters.grades?.length||Object.values(filters.attributes||{}).some(v=>v.length)
     main.append(mapView({rocks:byKind('rock').filter(r=>!restricted||matches.has(r.id)),
       search:search(),filters:showFilters,choose:selectRocks,here:selectRocks,panel:list(true),
       online:guide.online,refresh:refreshNow,profile:personal.profile,showList:()=>go(1)}))
@@ -348,7 +425,7 @@ function renderPage(){
   if(tab===2){
     const container=box('offline')
     main.append(container)
-    offlineView(container,guide,selected.length?selected:filtered().map(r=>r.id),()=>{guide=visibleGuide(regionalView(loadGuide()));render()})
+    offlineView(container,guide,selected.length?selected:filtered().map(r=>r.id),()=>updateGuide(loadGuide(),true))
   }
   if(tab===3)main.append(personal.diary())
   if(tab===4)main.append(personal.trip())
@@ -373,6 +450,7 @@ function updateGuide(raw,force=false){
   }
   guide=next
   if(changed||force){
+    reconcile(filters)
     selected=selected.filter(find)
     personal.refreshPicker()
   }
@@ -397,11 +475,12 @@ async function sync(){
   try{
     const next=await refreshGuide()
     if(next.online)await autoDownload(next)
-    updateGuide(next)
+    updateGuide(loadGuide())
   }catch{
     updateGuide(disconnect(),true)
   }finally{updating=false}
 }
+try{await migratePresets()}catch{toast('Předvolby se nepodařilo převést.')}
 detailId=new URLSearchParams(location.hash.slice(1)).get('route')
 render()
 sync()

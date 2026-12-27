@@ -43,3 +43,16 @@ test('region is an exact licensed projection, separate from the complete online 
   await checkCache(cached)
   await assert.rejects(checkCache({...cached,region:{...cached.region,areaIds:['b']}}))
 })
+
+test('a broken region can be left explicitly only after separate full verification',async()=>{
+  const {restoreCache}=await import('../mobile/offline.mjs')
+  const [region,pkg]=edition(items.slice(0,4))
+  const [,integrity]=edition(guide.items,true,true)
+  const broken={...guide,region:{...region,integrity:pkg,areaIds:['b']},integrity}
+  const safe=await restoreCache(broken)
+  assert.equal(safe.regionBlocked,true)
+  assert.equal(regionalView(safe).items.length,0)
+  assert.equal(regionalView({...safe,regionBlocked:false}).items.length,5)
+  await assert.rejects(restoreCache({...broken,items:broken.items.slice(1)}))
+  await assert.rejects(restoreCache({...broken,integrity:undefined}))
+})

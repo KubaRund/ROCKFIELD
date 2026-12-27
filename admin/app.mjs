@@ -87,10 +87,53 @@ function login(){
  ${text('password','Heslo','password','required autocomplete="current-password"')}
  ${text('otp','Jednorázový kód','text','required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"')}
  <button class="primary">Přihlásit se →</button>
- <small>Kód získáte v místní konzoli správce.</small></form></section>`
+ <small>Použijte aktuální kód z ověřovací aplikace nebo místní konzole správce.</small></form></section>`
+}
+async function showSecurity(){
+ if(!permit())return
+ const status=await api('/security')
+ page='security';dirty=false;pending=null
+ replace(item(record?.id)||scoped()[0])
+ state.security=status
+ render()
+ requestAnimationFrame(()=>$('#security-heading')?.focus())
+}
+function securityPage(){
+ const info=state.security
+ if(!info)return panel('Zabezpečení',btn('Načíst stav',showSecurity))
+ const perform=async(change)=>{
+   const f=$('#security-form')
+   const data=Object.fromEntries(new FormData(f))
+   f.reset()
+   if(!data.password||!/^\d{6}$/.test(data.otp))throw Error('Zadejte dosavadní heslo a šestimístný kód.')
+   const b={password:data.password,otp:data.otp}
+   if(change){
+     if(data.newPassword.length<12||data.newPassword!==data.repeat)throw Error('Nové heslo musí mít nejméně 12 znaků a oba zápisy se musí shodovat.')
+     await api('/security/password',{...b,newPassword:data.newPassword})
+     login();notify('Heslo změněno. Přihlaste se novým heslem a dalším kódem.')
+   }else{
+     await api('/security/revoke',b)
+     await showSecurity()
+     notify('Ostatní relace byly ukončeny.')
+   }
+ }
+ return panel('Přihlášení správce',`<div class="stack">
+   <strong id="security-heading" tabindex="-1">Aktivní relace · ${e(info.sessions)}</strong>
+   ${row('Nejzazší konec relace',date(info.expiresAt))}
+   <p>${info.factor==='totp'?'Ověřovací aplikace · na každou akci použijte další kód.':'Kód z místní konzole. Ověřovací aplikaci lze zapnout v soukromé konzoli příkazem node server/manage.mjs enroll a jménem správce.'}</p>
+   <form id="security-form" class="stack" ${bind(()=>{},'submit')}>
+     ${text('password','Dosavadní heslo','password','required autocomplete="current-password"')}
+     ${text('otp','Nový ověřovací kód','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6"')}
+     ${btn('Ukončit ostatní relace',()=>perform(false))}
+     <h3>Změna hesla</h3><small>12 až 128 znaků. Skončí všechna přihlášení včetně tohoto.</small>
+     ${text('newPassword','Nové heslo','password','autocomplete="new-password" maxlength="128"')}
+     ${text('repeat','Zopakujte nové heslo','password','autocomplete="new-password" maxlength="128"')}
+     ${btn('Změnit heslo a odhlásit',()=>perform(true),'primary')}
+   </form></div>`)
 }
 async function reload(){
  const next=await api('/state')
+ if(page==='security')next.security=await api('/security')
  if(page==='collections'&&own()&&next.restricted)next.editorial=await api('/collections')
  state=next;if(area&&!item(area))area=""
  if(!dirty)replace(item(record?.id)||scoped()[0])
@@ -114,6 +157,7 @@ function render(){
  callbacks=[]
  const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
  views.definitions=definitionsPage
+ views.security=securityPage
  if(own()&&restricted())pages.collections='Kolekce'
  else delete pages.collections
  views.collections=collectionPage
@@ -129,10 +173,11 @@ function render(){
  <form ${bind(f=>{if(permit()){dirty=false;q=f.elements.q.value;go('catalog',filtered()[0])}},'submit')}>
  <input name="q" type="search" aria-label="Hledat" placeholder="Hledat název, ID nebo zdroj…" value="${e(q)}"></form></div>
  <div class="tools"><code>v${e(state.version)} · ${e(me.username)}</code>
+ ${btn('Zabezpečení',showSecurity)}
  ${btn('↻ Obnovit',async()=>{if(permit()){dirty=false;pending=null;await reload()}})}
  ${btn('Odhlásit',async()=>{if(permit()){try{await api('/logout',{})}finally{login()}}})}</div></header>
  <main><div class="cap">Správa průvodce &nbsp; / &nbsp; Redakce &nbsp; / &nbsp; ${e(item(area)?.name||'Přehled')}</div>
- <div class="title"><h1>${e(page==='home'?'Přehled oblasti':pages[page])}</h1>
+ <div class="title"><h1>${e(page==='home'?'Přehled oblasti':page==='security'?'Zabezpečení':pages[page])}</h1>
  <div class="tools">${own()?btn('↓ Načíst soubor',()=>go('import')):''}${editor()?btn('＋ Přidat položku',create,'primary'):''}</div></div>${content}</main></div>`
 }
 let workFilter='all'

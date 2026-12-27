@@ -44,6 +44,10 @@ export function openDB(path=defaultPath()) {
       username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
       expiresAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS authenticators (
+      username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+      secret BLOB NOT NULL, used INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       id BLOB PRIMARY KEY, username TEXT REFERENCES accounts ON DELETE CASCADE,
       idle INTEGER, expires INTEGER

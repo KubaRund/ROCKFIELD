@@ -5,6 +5,7 @@ import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
+import {security} from './auth.mjs'
 import {purgeExpired} from './report-photo.mjs'
 import {mapService} from './maps.mjs'
 import {readRegions,manageRegions} from './regions.mjs'
@@ -63,6 +64,7 @@ function route(db,req,url,b,test,registry,restricted) {
     db.run('DELETE FROM sessions WHERE id=?',who.id)
     return {ok:true}
   }
+  if(staff&&path.startsWith('/security'))return security(db,who,method,path,b)
   if(staff){
     if(restricted){
       if(path==='/packages')return managePackages(db,who,method,b,registry)

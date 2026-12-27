@@ -8,6 +8,7 @@ import {createRequire} from 'node:module'
 import {setup} from './fixtures.mjs'
 import {items,grant} from '../data-quality/tests/fixtures/synthetic.mjs'
 import {digest} from '../data-quality/catalog.mjs'
+import {merge,permitted,restoreCache,verifyOffline,regionalView,loadGuide} from '../mobile/offline.mjs'
 
 const until=new Date(Date.now()+3600000).toISOString()
 const source=items.map(({restrictions,visibility,...row})=>({...row,revision:0,expiresAt:until,proof:grant.evidence}))
@@ -161,4 +162,48 @@ test('parent records can be linked without moving children or changing the publi
   const sync=await get('/sync')
   assert.equal(sync.merges.length,3)
   assert.deepEqual(sync.items,before)
+})
+
+test('offline links are hash-bound, obey expiry and scope, and disappear after a zero-row withdrawal',async t=>{
+  const {get,version,propose,decide,permit,proof}=await start(t)
+  const row=await propose()
+  permit([proof(row)])
+  await decide(row)
+  const full=await get('/sync?lite=1&compact=1')
+  const phone=merge(loadGuide(),full)
+  assert.deepEqual(phone.merges,full.merges)
+  await verifyOffline(phone,full.offline)
+  const cache=permitted({...phone,integrity:full.offline})
+  const loaded=await restoreCache(cache)
+  assert.deepEqual(loaded.merges,full.merges)
+  assert.equal(regionalView({...loaded,region:{areaIds:['a2'],version}}).merges?.length||0,0)
+  const damaged=structuredClone(cache)
+  damaged.integrity.merges.items[0].target='f'
+  await assert.rejects(restoreCache(damaged))
+  const expired=structuredClone(cache)
+  const links=expired.integrity.merges
+  links.items[0].until='2000-01-01T00:00:00Z'
+  links.hash=digest({targetHash:expired.integrity.manifest.targetHash,items:links.items})
+  assert.equal((await restoreCache(expired)).merges?.length||0,0)
+  for(const patch of [{sourceRevision:2},{target:'s'},{source:'c'},{source:'bogus'}]){
+    const corrupt=structuredClone(full)
+    Object.assign(corrupt.merges[0],patch)
+    assert.throws(()=>merge(loadGuide(),corrupt))
+  }
+  permit([])
+  const fresh=merge(phone,await get('/sync?since='+version+'&lite=1&compact=1'))
+  assert.equal(fresh.items.length,phone.items.length)
+  assert.equal(fresh.merges?.length||0,0)
+})
+
+test('online-only merge evidence never reaches the permitted offline copy',async t=>{
+  const {get,propose,decide,permit,proof}=await start(t)
+  const row=await propose()
+  permit([proof(row,false)])
+  await decide(row)
+  const delta=await get('/sync?lite=1&compact=1')
+  const phone=merge(loadGuide(),delta)
+  assert.equal(phone.merges?.length,1)
+  const copy=permitted({...phone,integrity:delta.offline})
+  assert.ok(!JSON.stringify(copy).includes('sourceRevision'))
 })

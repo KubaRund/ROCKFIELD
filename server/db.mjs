@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {mkdirSync} from 'node:fs'
 import {dirname,resolve} from 'node:path'
 
-export const defaultPath=()=>resolve('.local/rockfield.sqlite')
+export const defaultPath=()=>resolve(process.env.RF_DB_PATH||'.local/rockfield.sqlite')
 export const now=()=>new Date().toISOString()
 export class ApiError extends Error {
   constructor(status,message){super(message);this.status=status}

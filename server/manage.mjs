@@ -1,7 +1,7 @@
 import {randomBytes,randomInt} from 'node:crypto'
 import {openDB,check,defaultPath} from './db.mjs'
 import {account,digest,staffScope} from './auth.mjs'
-import {base32,enroll,hasFactor} from './factor.mjs'
+import {base32,enroll,hasFactor,preflightEnrollment} from './factor.mjs'
 import {hidden} from './prompt.mjs'
 
 function local(path,fn) {
@@ -36,8 +36,8 @@ if(import.meta.main) {
     else if(command==='otp') console.log(issueOtp(defaultPath(),username))
     else if(command==='enroll'){
       const path=defaultPath()
-      local(path,db=>check(!hasFactor(db,username)&&db.one("SELECT 1 FROM accounts WHERE username=? AND role NOT IN ('disabled','user')",username),409))
       const password=await hidden('Heslo správce')
+      local(path,db=>preflightEnrollment(db,username,password))
       const key=randomBytes(20)
       try{
         process.stderr.write('Do ověřovací aplikace zadejte klíč pro ROCKFIELD, časový kód SHA1, 6 číslic, 30 sekund.\n'+base32(key)+'\n')

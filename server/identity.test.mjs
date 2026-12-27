@@ -18,6 +18,7 @@ test('RFC 6238 30-second steps and six-digit display agree with the reference',a
 test('activating a factor revokes all sessions and requires a fresh step for every use',async t=>{
   const {staff,client,dbPath}=await setup(t,null)
   const {call,password}=await staff('second_factor')
+  t.mock.timers.enable({apis:['Date'],now:Date.now()})
   const {enroll,codeFor}=await import('./factor.mjs')
   const db=openDB(dbPath)
   try{

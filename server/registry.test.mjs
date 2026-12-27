@@ -21,7 +21,7 @@ async function strict(t){
   const dir=mkdtempSync(join(tmpdir(),'rf-transfer-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   const registry=join(dir,'private.json')
-  const {client,staff,base,user}=await setup(t,undefined,{registry})
+  const {client,staff,base,user,dbPath}=await setup(t,undefined,{registry})
   const writer=await staff('writer')
   const editor=await staff('checker')
   const put=rows=>writeFileSync(registry,JSON.stringify(rows))
@@ -33,7 +33,7 @@ async function strict(t){
     await b(path+'approve',{})
     await b(path+'publish',{},status)
   }
-  return {a,b,get:client(),put,publish,writer,staff,base,user}
+  return {a,b,get:client(),put,publish,writer,staff,base,user,dbPath,registry}
 }
 
 test('exact import grants are per row and batch writes are atomic, idempotent and private',async t=>{
@@ -115,6 +115,33 @@ async function hierarchy(t){
   for(const item of sourceRows)await api.publish(item)
   return {...api,grants}
 }
+
+test('restored publication starts paused and needs valid external rights before it can return',async t=>{
+  const {dbPath,registry,put,get,grants}=await hierarchy(t)
+  const {randomUUID}=await import('node:crypto')
+  const {createArchive,restoreArchive}=await import('./backup.mjs')
+  const {openDB}=await import('./db.mjs')
+  const {managePackages,distribution}=await import('./distribution.mjs')
+  const secret=randomUUID(),path=dbPath+'.rfbackup'
+  const original=await get('/sync')
+  assert.equal(createArchive(dbPath,path,secret).items,4)
+  const restored=dbPath+'.new.sqlite'
+  restoreArchive(path,restored,secret)
+  const db=openDB(restored)
+  try{
+    const read=()=>distribution(db,'/sync',new URLSearchParams('since=0'),registry)
+    const resume=()=>db.tx(()=>managePackages(db,{username:'test_owner',role:'owner'},'POST',
+      {action:'resume',version:original.version+1,reason:'TEST'},registry))
+    assert.equal(read().withdrawn,true)
+    put([])
+    assert.throws(resume)
+    assert.equal(read().withdrawn,true)
+    put(grants)
+    resume()
+    const byId=(a,b)=>a.id.localeCompare(b.id)
+    assert.deepEqual(read().items.sort(byId),original.items.sort(byId))
+  }finally{db.close()}
+})
 
 test('withdrawing publication closes direct submissions and hides the moderator catalogue',async t=>{
   const {user,put,a,get,staff}=await hierarchy(t)

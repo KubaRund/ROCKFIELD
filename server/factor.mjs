@@ -30,10 +30,14 @@ function accept(key,otp,now,previous){
   check(match&&step(now)>previous,401)
 }
 export const hasFactor=(db,user)=>!!db.one('SELECT 1 FROM authenticators WHERE username=?',user)
-export function enroll(db,user,password,key,otp,now=Date.now()){
+export function preflightEnrollment(db,user,password){
   const row=db.one("SELECT salt,hash FROM accounts WHERE username=? AND role NOT IN ('user','disabled')",user)
   check(row&&timingSafeEqual(scryptSync(password,row.salt,64),row.hash),401)
-  check(!hasFactor(db,user)&&key.length===20,409)
+  check(!hasFactor(db,user),409)
+}
+export function enroll(db,user,password,key,otp,now=Date.now()){
+  preflightEnrollment(db,user,password)
+  check(key.length===20,409)
   accept(key,otp,now,-1)
   db.run('INSERT INTO authenticators VALUES(?,?,?)',user,seal(key,password,context(user)),step(now))
   db.run('UPDATE accounts SET otpHash=NULL,otpUntil=NULL WHERE username=?',user)

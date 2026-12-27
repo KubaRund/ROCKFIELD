@@ -12,11 +12,22 @@ const phone=[{...record,photo:'local'}, {...record,id:'b',note:'phone only'}]
 const other={...record,id:'c',note:'server only'}
 const remote={version:2,entries:[record,other]}
 
+test('a legacy v1 text note stays manageable without inventing a date, climb or route',()=>{
+  const old={version:2,entries:[{id:'a',note:'A'}]}
+  assert.deepEqual(personal.validateJournal(old),{version:2,entries:[record]})
+  assert.deepEqual(personal.reconcile([record],[record],old),{local:[record],baseline:[record],put:null})
+  assert.deepEqual(old.entries,[{id:'a',note:'A'}])
+  for(const entry of [{id:'a'},{note:'TEST'},{...record,type:null},{...record,photo:'TEST'},{...record,date:'2025-02-29'}]){
+    assert.throws(()=>personal.validateJournal({version:2,entries:[entry]}))
+  }
+})
+
 test('phone selects individual server notes for restore or erasure and leaves local entries alone',
   {skip:!process.env.RF_PLAYWRIGHT},async t=>{
   const {base,user}=await setup(t,null)
   const {password,call}=await user('manage_test')
-  await call('/journal',{version:0,entries:[record,other]},200,'PUT')
+  const legacy={id:record.id,note:record.note}
+  await call('/journal',{version:0,entries:[legacy,other]},200,'PUT')
   const {chromium}=createRequire(import.meta.url)(resolve(process.env.RF_PLAYWRIGHT))
   const browser=await chromium.launch({executablePath:process.env.RF_CHROME})
   t.after(()=>browser.close())
@@ -45,11 +56,11 @@ test('phone selects individual server notes for restore or erasure and leaves lo
   await page.getByLabel(/server only/).check()
   await click('Smazat vybrané ze serveru')
   assert.match(await page.getByRole('dialog').innerText(),/server only/)
-  assert.deepEqual((await call('/journal')).entries,[record,other])
+  assert.deepEqual((await call('/journal')).entries,[legacy,other])
   await page.getByPlaceholder('Heslo').fill(password)
   await click('Potvrdit výmaz')
   await page.getByText('Výmaz dokončen',{exact:true}).waitFor()
-  assert.deepEqual((await call('/journal')).entries,[record])
+  assert.deepEqual((await call('/journal')).entries,[legacy])
   assert.match(await page.locator('main').innerText(),/server only/)
   await click('Profil a nastavení')
   await click('Smazat deník na serveru')

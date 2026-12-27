@@ -25,6 +25,9 @@ export function openDB(path=defaultPath()) {
       username TEXT PRIMARY KEY, role TEXT NOT NULL, areaId TEXT, salt TEXT, hash BLOB,
       otpHash BLOB, otpUntil INTEGER
     );
+    CREATE TABLE IF NOT EXISTS definitions (
+      id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT, PRIMARY KEY(id,revision)
+    );
     CREATE TABLE IF NOT EXISTS role_limits (
       username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
       expiresAt TEXT NOT NULL

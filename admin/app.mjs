@@ -1,4 +1,5 @@
 import {reviewGroups,reviewPayload,reviewPreview,exportable,exportText} from './form.mjs'
+import {definitionRequest} from './form.mjs'
 import {client,actions,permits,packageRequest,roleChange,reportChange,parseCSV,readCSV,mapHeaders,reviewRows,selectedItems,states,labels} from './api.mjs'
 import {esc as e,changed,validateSubmission,fromHistory,reviewImage,mediaPayload,preflight,locatePoint,editLine,sanitized,rulesSummary,branch,matches,numeric} from './form.mjs'
 
@@ -8,13 +9,15 @@ const brand='<div class="brand"><svg width="37" height="27" viewBox="0 0 42 27" 
 // Rendering only uses trusted templates and escaped user content.
 const pages={home:'Přehled',catalog:'Katalog',rules:'Omezení',reports:'Moderace',topo:'Fotky a topo',import:'Import',drafts:'Návrhy a vydání',offline:'Offline balíčky',roles:'Role a přístup',audit:'Historie změn',export:'Export'}
 pages.tasks='Úkoly'
-const icons=['▤','⌘','△','◫','▧','↓','✓','▦','◎','↺','⇩','◷']
+pages.definitions='Číselníky'
+const icons=['▤','⌘','△','◫','▧','↓','✓','▦','◎','↺','⇩','◷','≡']
 const kinds={area:'Oblast',sector:'Sektor',rock:'Skála',route:'Cesta'}
 const roles={owner:'Vlastník',editor:'Editor',reviewer:'Kontrolor',publisher:'Vydavatel',moderator:'Moderátor',disabled:'Pozastaveno'}
 const statuses={submitted:'V kontrole',approved:'Schváleno',draft:'Návrh',returned:'Vráceno',published:'Vydáno'}
 const queue={new:'Nové',assigned:'Převzato',waiting:'Čeká na podklady',forwarded:'Předáno',resolved:'Vyřešeno',rejected:'Zamítnuto'}
 const label={name:'Název',grade:'Stupeň',scale:'Stupnice',length:'Délka (m)',source:'Zdroj',parentId:'Nadřazený objekt',access:'Přístup',orientation:'Orientace',protection:'Jištění',height:'Výška (m)',width:'Šířka (m)',inclination:'Sklon',terrain:'Terén',material:'Hornina',description:'Popis',surface:'Povrch',descent:'Sestup',approach:'Nástup',routeType:'Typ lezení',checkedAt:'Kontrola',changedAt:'Změna zdroje',expiresAt:'Expirace',aliases:'Aliasy',gradeOrder:'Řazení stupňů',restrictions:'Omezení',photos:'Galerie',rights:'Oprávnění',order:'Pořadí',lat:'Šířka WGS 84',lon:'Délka WGS 84'}
 const rights={online:'Zobrazení',offline:'Offline',print:'Tisk',share:'Sdílení'}
+label.attributes='Další údaje'
 let me,api,state,page='home',area='',q='',record,dirty=false,notifyTimer,busy=false
 let pending,photo=0,line=0,undo=[],zoom=false,locked=false,selectedDraft='',caseId='',status=''
 let callbacks=[]
@@ -107,6 +110,7 @@ async function send(path,body,target=page,method){
 function render(){
  callbacks=[]
  const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
+ views.definitions=definitionsPage
  const content=views[page]()
  shell.innerHTML=`<nav aria-label="Správa">${brand}
  ${Object.keys(pages).map((p,n)=>allowed(p)?btn('<span aria-hidden="true">'+icons[n]+'</span>'+pages[p],()=>go(p),page===p?'on':''):'').join('')}
@@ -223,6 +227,85 @@ function licenses(obj){
  (obj===record?field(obj.rights,'export','Právo exportu','checkbox'):'')+
  field(obj,'proof','Odkaz na doklad práv · interní')+field(obj,'verified','Původ a oprávnění k použití jsem ověřil/a','checkbox')
 }
+const fieldTypes={text:'Text',number:'Číslo s jednotkou',date:'Datum',choice:'Jedna volba',multi:'Více voleb',link:'Odkaz na zdroj',scale:'Stupnice obtížnosti'}
+function definitionsPage(){
+ const defs=state.definitions||[]
+ const renderForm=d=>{
+   const type=d?.type||'text'
+   const units=['m','cm','km','min','h','°','%','ks']
+   const update=el=>{
+     const f=el.form
+     for(const label of f.querySelectorAll('[data-types]'))label.hidden=!label.dataset.types.split(' ').includes(el.value)
+     if(el.value==='scale'){f.elements.kind.value='route';f.elements.filter.checked=false}
+   }
+   return `<form class="stack" ${bind(()=>dirty=true,'input')} ${bind(f=>send('/definitions',definitionRequest(f,d)),'submit')}>
+     ${text('id','ID definice','text','required maxlength="40" pattern="[A-Za-z][A-Za-z0-9_\\-]{0,39}" value="'+e(d?.id)+'" '+(d?'readonly':''))}
+     ${text('label','Popisek pole','text','required maxlength="80" value="'+e(d?.label)+'"')}
+     <label>Typ údaje<select name="type" ${bind(update,'change')}>${opt(d?{[type]:fieldTypes[type]}:fieldTypes,type)}</select></label>
+     <label data-types="text number date choice multi link" ${type==='scale'?'hidden':''}>Úroveň<select name="kind">${opt(d?{[d.kind]:kinds[d.kind]}:kinds,d?.kind)}</select></label>
+     <label data-types="number" ${type==='number'?'':'hidden'}>Jednotka<select name="unit">${opt(Object.fromEntries(units.map(u=>[u,u])),d?.unit)}</select></label>
+     <label data-types="choice multi scale" ${d?.choices?'':'hidden'}>Hodnoty po řádcích<textarea name="choices" rows="6">${e(d?.choices?.join('\n'))}</textarea></label>
+     <label data-types="scale" ${type==='scale'?'':'hidden'}>Veřejná citace pořadí stupňů<input name="source" value="${e(d?.source)}"><small>Od nejnižšího stupně. Pouze pro cesty se shodnou citací.</small></label>
+     <label data-types="text number date choice multi link" ${type==='scale'?'hidden':''}><input type="checkbox" name="filter" ${d?.filter?'checked':''}>Použít ve filtrech</label>
+     ${text('reason','Důvod nastavení')}
+     <button class="primary">Uložit definici</button>
+     ${d?btn('Zrušit úpravy',()=>go('definitions')):''}
+   </form>`
+ }
+ const edit=d=>{
+   if(!permit())return
+   dirty=false
+   $('#definition-form').innerHTML=panel('Upravit · '+e(d.id),renderForm(d))
+   $('#definition-form input[name=label]').focus()
+ }
+ const retire=d=>{
+   if(!permit())return
+   const reason=prompt('Trvale vyřadit ID '+d.id+'? Uveďte důvod.')
+   if(reason?.trim())return send('/definitions',{retire:true,id:d.id,revision:d.revision,reason})
+ }
+ return '<style>label[data-types][hidden]{display:none}</style><div class="cols">'+panel('Globální pole a stupnice',
+   note('Změny zde nic nezveřejní. Používané definice jsou uzamčené. Pro jiný typ založte nové ID.')+
+   list(defs.map(d=>row('<strong>'+e(d.label)+'</strong><br>'+e(d.id)+' · v'+d.revision+' · '+kinds[d.kind]+' · '+fieldTypes[d.type],
+     btn('Upravit',()=>edit(d))+btn('Vyřadit',()=>retire(d),'danger')))))+
+   '<div id="definition-form">'+panel('Nová definice',renderForm())+'</div></div>'
+}
+function additionalFields(i){
+ const defs=(state.definitions||[]).filter(d=>d.kind===i.kind)
+ const scales=defs.filter(d=>d.type==='scale')
+ const scale=scales.find(d=>d.id===i.scale)
+ const apply=d=>{
+   if(i.grade&&!d.choices.includes(i.grade))throw Error('Stávající stupeň do této stupnice nepatří. Nejprve ověřte zápis.')
+   i.scale=d.id;i.gradeOrder=[...d.choices];dirty=true;render()
+ }
+ const options=defs.filter(d=>d.type!=='scale'&&!i.attributes?.some(a=>a.definition.id===d.id))
+ const add=d=>{
+   (i.attributes??=[]).push({definition:d,value:d.type==='multi'?[]:null,source:'',checkedAt:null,verified:false})
+   dirty=true;render()
+ }
+ const remove=a=>{
+   if(!confirm('Odebrat údaj z návrhu?'))return
+   i.attributes=i.attributes.filter(x=>x!==a)
+   if(!i.attributes.length)delete i.attributes
+   dirty=true;render()
+ }
+ const controls=(i.attributes||[]).map(a=>{
+   const d=a.definition
+   const title=e(d.label)+(d.unit?' ('+e(d.unit)+')':'')
+   const value=d.type==='multi'?'<fieldset><legend>'+title+'</legend>'+d.choices.map(v=>
+     '<label><input type="checkbox" '+(a.value.includes(v)?'checked':'')+' '+bind(el=>{
+       a.value=el.checked?[...a.value,v]:a.value.filter(x=>x!==v)
+       dirty=true;$('#intake')?.replaceChildren()
+     },'change')+'>'+e(v)+'</label>').join('')+'</fieldset>':
+     field(a,'value',title,d.type==='choice'?{'':'Bez údaje',...Object.fromEntries(d.choices.map(v=>[v,v]))}:d.type==='link'?'url':d.type)
+   return '<div class="soft stack">'+value+field(a,'source','Citace údaje · shodná s položkou')+
+     field(a,'checkedAt','Datum kontroly údaje','datetime-local')+field(a,'verified','Hodnota ověřena','checkbox')+
+     btn('Odebrat údaj',()=>remove(a),'danger')+'</div>'
+ }).join('')
+ return (scales.length?'<h3>Stupnice z číselníku</h3>'+scales.map(d=>row(e(d.source),
+   btn('Použít · '+e(d.label),()=>apply(d)))).join('')+(scale?field(i,'grade','Vybrat přesný stupeň',
+     {'':'Bez údaje',...Object.fromEntries(scale.choices.map(v=>[v,v]))}):''):'')+
+   (controls||options.length?'<h3>Další údaje</h3>'+controls+options.map(d=>btn('Přidat údaj · '+e(d.label),()=>add(d))).join(''):'')
+}
 function formFields(i){
  const level=Object.keys(kinds).indexOf(i.kind)
  const parentKind=Object.keys(kinds)[level-1]
@@ -231,6 +314,7 @@ function formFields(i){
  const attrs={area:[],sector:['terrain','orientation'],rock:['height','width','material','inclination','surface','orientation','lat','lon'],route:['grade','scale','length','protection','routeType','orientation','gradeOrder']}[i.kind]
  return `<div class="grid">
  ${!i.revision?`<label>Typ<select ${bind(el=>{
+   if(i.attributes?.length){el.value=i.kind;throw Error('Před změnou typu odeberte další údaje.')}
    i.kind=el.value;i.parentId=null;dirty=true;render()
  },'change')}>${opt(Object.fromEntries(available.map(k=>[k,kinds[k]])),i.kind)}</select></label>`:
  '<div>'+badge(kinds[i.kind])+'</div>'}
@@ -238,7 +322,7 @@ function formFields(i){
  ${field(i,'name')}${field(i,'aliases','Aliasy oddělené čárkou')}
  ${[...attrs,'order'].map(k=>field(i,k,k==='gradeOrder'?'Doložené řazení, oddělte čárkou':label[k],numeric.includes(k)?'number':'text')).join('')}
  ${i.kind==='rock'?field(i,'visibility','Viditelnost polohy',{'':'Neurčeno',exact:'Přesná',approximate:'Přibližná',hidden:'Skrytá'}):''}
- </div>${field(i,'description','Popis','textarea')}
+ </div>${additionalFields(i)}${field(i,'description','Popis','textarea')}
  <details><summary>Přístup, nástup a sestup</summary>${['access','approach','descent'].map(k=>field(i,k,label[k],'textarea')).join('')}</details>`
 }
 function rules(i){
@@ -255,6 +339,7 @@ function preview(i){
  note('Přístup neověřen. Posuďte pravidla všech úrovní.')+
  summary.entries.map(({rule:r,status,conflict})=>'<div class="soft">'+badge(status)+(conflict?' · Rozpor':'')+'<p>'+e(r.text)+'</p><small>'+e(r.source)+' · Od '+date(r.from)+' · '+(r.until?'Do '+date(r.until):'Konec nejasný')+' · Kontrola do '+date(r.reviewAt)+'</small></div>').join('')+
  (i.kind==='route'?row('Obtížnost',e(i.grade||'Bez údaje')+' '+e(i.scale||''))+row('Jištění',e(i.protection||'Bez údaje'))+row('Délka',i.length!=null?e(i.length)+' m':'Bez údaje'):'')+
+ (i.attributes||[]).map(a=>row(e(a.definition.label),e(Array.isArray(a.value)?a.value.join(', '):a.value)+' '+e(a.definition.unit))).join('')+
  '<small>'+e(i.source)+'<br>Kontrola · '+date(i.checkedAt)+'</small></div>'
 }
 function catalog(){

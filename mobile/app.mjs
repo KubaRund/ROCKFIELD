@@ -13,7 +13,23 @@ const tabs=['Mapa','Skály','Offline','Deník','Výjezd']
 let guide=visibleGuide(loadGuide()),tab=0,mode=0,detailId,scroll=0,filters={},selected=[],choosing=false
 const find=id=>guide.items.find(r=>r.id===id)
 const byKind=k=>guide.items.filter(i=>i.kind===k)
-const filtered=()=>routes(guide.items,filters)
+const attributes=i=>!i.stale&&Array.isArray(i.attributes)?i.attributes.filter(a=>
+  a?.verified===true&&a.source===i.source&&Date.parse(a.checkedAt)<=Date.parse(i.checkedAt)&&
+  a.definition?.kind===i.kind&&a.value!=null):[]
+const values=a=>Array.isArray(a.value)?a.value:[a.value]
+const fieldKey=d=>d.id+':'+d.revision
+function filtered(selection=filters){
+  const rows=routes(guide.items,selection)
+  const conditions=Object.entries(selection.attributes||{}).filter(([,v])=>v.length)
+  if(!conditions.length)return rows
+  const index=new Map(guide.items.map(i=>[i.id,i]))
+  return rows.filter(r=>{
+    const fields=[]
+    for(let i=r;i;i=index.get(i.parentId))fields.push(...attributes(i))
+    return conditions.every(([key,wanted])=>fields.some(a=>a.definition.filter&&fieldKey(a.definition)===key&&
+      values(a).some(value=>wanted.includes(value))))
+  })
+}
 const personal=studio({find,openRoute,render,go,all:()=>byKind('route')})
 const warning=()=>box('warning',icon('warn'),'Přístup a omezení neověřeny')
 const grade=r=>box('grade',r.grade||'—',fine(r.grade?r.scale||'Stupnice neověřena':'Bez údaje'))
@@ -75,6 +91,29 @@ function showFilters(){
       }))})
   }
   const apply=btn('Zobrazit · '+filtered().length,()=>{close();render()},'primary')
+  const extra=new Map()
+  for(const item of guide.items)for(const a of attributes(item)){
+    const d=a.definition,key=fieldKey(d)
+    if(!d.filter)continue
+    if(!extra.has(key))extra.set(key,{d,options:new Set()})
+    for(const value of values(a))extra.get(key).options.add(value)
+  }
+  const custom=[...extra].map(([key,{d,options}])=>card(d.label+(d.unit?' ('+d.unit+')':''),
+    box('chips',[...options].map(v=>{
+      const selected=new Set(filters.attributes?.[key])
+      const button=btn(String(v),()=>{
+        const next=new Set(filters.attributes?.[key])
+        if(!next.delete(v))next.add(v)
+        filters.attributes??={}
+        filters.attributes[key]=[...next]
+        button.classList.toggle('primary',next.has(v))
+        button.setAttribute('aria-pressed',String(next.has(v)))
+        apply.textContent='Zobrazit · '+filtered().length
+        render()
+      },selected.has(v)?'primary':'')
+      button.setAttribute('aria-pressed',String(selected.has(v)))
+      return button
+    }))))
   popup('Filtry',fine('Přesné zápisy · zvolte jednu nebo více hodnot'),box('chips',grades.map(g=>{
     const choice=btn(g,()=>{
       const set=new Set(filters.grades)
@@ -87,7 +126,7 @@ function showFilters(){
     },filters.grades?.includes(g)?'primary':'')
     choice.setAttribute('aria-pressed',String(!!filters.grades?.includes(g)))
     return choice
-  })),row(btn('Vymazat',()=>{close();reset()}),apply),
+  })),custom,row(btn('Vymazat',()=>{close();reset()}),apply),
     title('Rozmezí obtížnosti'),ranges.map(a=>a.node),
     title('Moje předvolby'),name,btn('Uložit filtr jako předvolbu',()=>{
       if(name.value.trim())save('presets',[{name:name.value,filters},...saved].slice(0,30))
@@ -109,6 +148,8 @@ function chips(){
   return box('chips',btn([icon('layers'),'Filtry'],showFilters),
     !!missing.length&&box('warning','Nedostupné podmínky · '+missing.join(', ')),
     (filters.grades||[]).map(g=>remove(g,()=>filters.grades=filters.grades.filter(x=>x!==g))),
+    Object.entries(filters.attributes||{}).map(([k,opts])=>opts.map(v=>remove(k.split(':')[0]+' · '+v,
+      ()=>filters.attributes[k]=opts.filter(x=>x!==v)))),
     filters.range&&remove(filters.range.join(' · '),()=>delete filters.range),
     filters.rocks&&remove('Výřez',()=>delete filters.rocks),
     filters.scope&&remove(find(filters.scope)?.name||'Nedostupné',()=>delete filters.scope),
@@ -213,6 +254,8 @@ function detail(r){
         info('Délka cesty',!current?'Neověřeno':r.length!=null?r.length+' m':null))),
     card(info('Výchozí místo',current?sector.approach:'Neověřeno',sector),
       info('Popis',current?r.description:'Neověřeno',r),info('Sestup',current?r.descent??rock.descent:'Neověřeno',r.descent!=null?r:rock)),
+    chain.flatMap(i=>attributes(i).map(a=>card(info(i.name+' · '+a.definition.label,
+      values(a).join(', ')+(a.definition.unit?' '+a.definition.unit:''),a)))),
     box('card rf-source',el('strong',{},'Zdroj · '+r.source),row('Změna zdroje',day(r.changedAt)),row('Kontrola',day(r.checkedAt)),row('Stažení',day(guide.downloadedAt))),
     box('noPrint',el('details',{},el('summary',{},'Změny v katalogu'),guide.changes?.length?guide.changes.map(c=>el('p',{},c)):'Bez srovnání'),
       box('chips',btn('Navrhnout opravu',()=>personal.report(r,'correction')),btn('Hlášení z terénu',()=>personal.report(r,'report')),
@@ -273,8 +316,8 @@ function renderPage(){
   }
   if(tab===0){
     const selectRocks=ids=>{filters.rocks=ids;render()}
-    const matches=new Set(routes(guide.items,{...filters,rocks:undefined}).map(r=>r.parentId))
-    const restricted=filters.scope||filters.query||filters.range||filters.grades?.length
+    const matches=new Set(filtered({...filters,rocks:undefined}).map(r=>r.parentId))
+    const restricted=filters.scope||filters.query||filters.range||filters.grades?.length||Object.values(filters.attributes||{}).some(v=>v.length)
     main.append(mapView({rocks:byKind('rock').filter(r=>!restricted||matches.has(r.id)),
       search:search(),filters:showFilters,choose:selectRocks,here:selectRocks,panel:list(true),
       online:guide.online,refresh:refreshNow,profile:personal.profile,showList:()=>go(1)}))

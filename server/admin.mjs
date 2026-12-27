@@ -4,6 +4,7 @@ import {digest,verify,staffScope,activeRole} from './auth.mjs'
 import {instant} from '../data-quality/time.mjs'
 import {area,records,visible,validate,validId,version,recordChanges} from './catalog.mjs'
 import {exportText,selection} from './review.mjs'
+import {changeDefinition} from './definitions.mjs'
 
 const canEdit=['owner','editor','reviewer']
 const canReview=['owner','reviewer','publisher']
@@ -22,12 +23,14 @@ export function administration(db,who,method,path,b,test) {
   const post=method==='POST'
   const taskScope=task=>owner||(task.assignee===username&&inScope(map.get(task.itemId)?.data))
   const ok={ok:true}
+  if(path==='/definitions'&&post)return changeDefinition(db,who,map,b)
   if(path==='/export'&&post)return exportText(db,who,map,b)
   if(path==='/state'&&method==='GET') {
     const entries=[...map.values()].filter(r=>inScope(r.data))
     const restricted=role==='moderator'
     return {
       version:version(db),
+      definitions:restricted?[]:[...map.definitions.values()].filter(Boolean),
       tasks:rows(db,'SELECT data FROM tasks ORDER BY rowid DESC').filter(taskScope),
       items:entries.filter(r=>!r.archived).map(r=>restricted?visible(r.data,map):r.data),
       archived:restricted?[]:entries.filter(r=>r.archived).map(r=>r.data),

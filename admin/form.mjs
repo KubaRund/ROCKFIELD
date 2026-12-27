@@ -41,6 +41,7 @@ export function reviewPayload(item,items=[]){
   }
   if(Number.isFinite(end))copy.expiresAt=new Date(end).toISOString()
   if(end<=Date.now()){
+    delete copy.attributes
     for(const k of ['photos','lat','lon','access','approach','descent','protection','description'])delete copy[k]
     copy.restrictions=(copy.restrictions||[]).map(r=>({...r,verified:false}))
   }
@@ -93,6 +94,11 @@ export async function preflight(item,items){
 
 export function validateSubmission(item,items,strict){
   validate(item)
+  for(const a of item.attributes||[]){
+    if(a.verified!==true||a.source!==item.source||!(instant(a.checkedAt)<=instant(item.checkedAt))||
+      a.value==null||a.value===''||Array.isArray(a.value)&&!a.value.length)
+      throw Error('Doplňte hodnotu, ověření, shodnou citaci a kontrolu nejpozději při ověření položky.')
+  }
   const now=Date.now()
   if(!(instant(item.checkedAt)<=now)||item.changedAt&&!(instant(item.changedAt)<=instant(item.checkedAt)))
     throw Error('Ověřte datum kontroly a změny zdroje.')
@@ -137,7 +143,22 @@ export function fromHistory(item,revision,currentPhotos){
   next.rights={online:false,offline:false,print:false,share:false}
   if(next.kind==='rock')next.photos=structuredClone(currentPhotos||[])
   if(next.restrictions)for(const r of next.restrictions)r.verified=false
+  for(const a of next.attributes||[])a.verified=false
   return next
+}
+
+export function definitionRequest(form,previous){
+  const {id,label,kind,type,unit,choices,source,filter,reason}=Object.fromEntries(new FormData(form))
+  const revision=previous?.revision??0
+  const definition={id:id.trim(),label:label.trim(),kind,type,filter:!!filter,revision:revision+1}
+  if(type==='number')definition.unit=unit
+  if(['choice','multi','scale'].includes(type))definition.choices=choices.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
+  if(type==='scale'){
+    definition.source=source.trim()
+    definition.kind='route'
+    definition.filter=false
+  }
+  return {definition,revision,reason}
 }
 
 export function validate(item) {

@@ -1,5 +1,6 @@
 import {check,object,text} from './db.mjs'
 import {digest} from './auth.mjs'
+import {definitions,validateDefinedFields} from './definitions.mjs'
 
 const kinds=['area','sector','rock','route']
 const strings=['description','access','approach','descent','orientation','material','grade','scale',
@@ -58,7 +59,9 @@ function photo(x,it,map,test) {
 }
 
 export function records(db) {
-  return new Map(db.all('SELECT * FROM items').map(r=>[r.id,{data:JSON.parse(r.data),archived:!!r.archived}]))
+  const map=new Map(db.all('SELECT * FROM items').map(r=>[r.id,{data:JSON.parse(r.data),archived:!!r.archived}]))
+  map.definitions=definitions(db)
+  return map
 }
 export function area(it,map) {
   let node=it
@@ -69,7 +72,8 @@ export function area(it,map) {
   return null
 }
 export function validate(it,map,test) {
-  check(only(it,keys)&&validId(it.id)&&kinds.includes(it.kind)&&text(it.name,180)&&text(it.source))
+  check(only(it,[...keys,'attributes'])&&validId(it.id)&&kinds.includes(it.kind)&&text(it.name,180)&&text(it.source))
+  validateDefinedFields(it,map.definitions)
   check(Number.isSafeInteger(it.revision)&&it.revision>=0)
   const before=map.get(it.id)?.data
   check((before?.revision??0)===it.revision,409)
@@ -108,6 +112,7 @@ export function visible(item,map,light=false) {
   const end=expiry(item,map)
   if(Number.isFinite(end))x.expiresAt=new Date(end).toISOString()
   if(end<=Date.now()){
+    delete x.attributes
     // Keep source, restrictions and their scope. Expiry never clears a warning.
     for(const key of ['photos','lat','lon','access','approach','descent','protection','description'])delete x[key]
     x.restrictions=(x.restrictions||[]).map(r=>({...r,verified:false}))

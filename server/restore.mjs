@@ -14,6 +14,8 @@ function candidate(row,original,busy) {
   const current=row.data
   const info={id:current.id,name:current.name,revision:current.revision,parentId:current.parentId}
   const conflict=message=>({info:{...info,conflict:message}})
+  if([current,original?.item,original?.before].some(entry=>entry&&Object.hasOwn(entry,'attributes')))
+    return conflict('Vlastní pole vyžadují samostatnou kontrolu zdroje, platnosti a práv.')
   if(original){
     if(original.status!=='published')return conflict('Návrh nebyl vydán.')
     if(!original.before)return conflict('Nový záznam bez předchůdce. Posuďte archivaci ručně.')

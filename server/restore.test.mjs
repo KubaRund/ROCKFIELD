@@ -2,6 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {setup,seed,item} from './fixtures.mjs'
+import {openDB} from './db.mjs'
 import {items,grant} from '../data-quality/tests/fixtures/synthetic.mjs'
 import {digest} from '../data-quality/catalog.mjs'
 import {reviewPreview,reviewPayload} from '../admin/form.mjs'
@@ -14,6 +15,23 @@ const proof=()=>({source:grant.source,proof:'new-reference',verified:true,checke
   expiresAt:new Date(Date.now()+3600000).toISOString(),rights:{...grant.rights}})
 const commit=(scope,preview,ids)=>({...scope,stamp:preview.stamp,ids,confirmed:true,reason})
 const path=id=>'/drafts/'+id+'/'
+test('custom fields require separate verification in archive and historical batch snapshots',async t=>{
+  const {dbPath,staff}=await setup(t)
+  const a=(await staff('writer')).call,b=(await staff('checker')).call
+  await a('/archive',{id:'R',revision:1,reason})
+  const {ids}=await a('/import',{items:[{...seed[1],name:'changed'}],confirmed:true,reason,batchId:'test'})
+  await publish(a,b,ids[0])
+  const db=openDB(dbPath)
+  try{
+    db.run("UPDATE items SET data=json_set(data,'$.attributes',json('[{}]')) WHERE id='R'")
+    db.run("UPDATE drafts SET data=json_set(data,'$.before.attributes',json('[{}]')) WHERE id=?",ids[0])
+  }finally{db.close()}
+  for(const [scope,id] of [[{archive:['R']},'R'],[{batchId:'test'},'S']]){
+    const p=await a('/restore/preview',scope)
+    assert.ok(p.rows[0].conflict)
+    await a('/restore',commit(scope,p,[id]),409)
+  }
+})
 async function publish(a,b,id,fields){
   await a(path(id)+'submit',{})
   await b(path(id)+'approve',{fields})

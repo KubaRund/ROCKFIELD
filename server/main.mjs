@@ -7,6 +7,7 @@ import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
 import {mapService} from './maps.mjs'
 import {readRegions,manageRegions} from './regions.mjs'
+import {readCollections,editCollections} from './collections.mjs'
 import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution,managePackages} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
@@ -48,6 +49,7 @@ function route(db,req,url,b,test,registry,restricted) {
   const {method}=req
   const staff=url.pathname.startsWith('/api/v1/admin/')
   const path=url.pathname.slice(staff?13:7)
+  if(restricted&&method==='GET'&&!staff&&path==='/collections')return readCollections(db,registry)
   if(method==='GET'&&!staff&&(path==='/packages'||path.startsWith('/packages/'))){
     check(restricted,404)
     return readRegions(db,path,registry)
@@ -64,6 +66,7 @@ function route(db,req,url,b,test,registry,restricted) {
     if(restricted){
       if(path==='/packages')return managePackages(db,who,method,b,registry)
       if(path==='/packages/regions'&&method==='POST')return manageRegions(db,who,b,registry)
+      if(path==='/collections')return editCollections(db,who,method,b,registry)
       if(['/import','/export'].includes(path))authorizeTransfer(db,who,path,b,registry)
       if(path==='/drafts')authorizeMedia(db,who,b.item,registry)
     }

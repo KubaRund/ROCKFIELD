@@ -28,6 +28,11 @@ export function openDB(path=defaultPath()) {
     CREATE TABLE IF NOT EXISTS definitions (
       id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT, PRIMARY KEY(id,revision)
     );
+    CREATE TABLE IF NOT EXISTS definition_delegates (
+      username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, areaId TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS revoke_field_delegation AFTER UPDATE OF role,areaId ON accounts
+      BEGIN DELETE FROM definition_delegates WHERE username=OLD.username; END;
     CREATE TABLE IF NOT EXISTS role_limits (
       username TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
       expiresAt TEXT NOT NULL

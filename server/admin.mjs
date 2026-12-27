@@ -5,7 +5,7 @@ import {instant} from '../data-quality/time.mjs'
 import {area,records,visible,validate,validId,version,recordChanges} from './catalog.mjs'
 import {exportText,selection} from './review.mjs'
 import {restore,reproof} from './restore.mjs'
-import {changeDefinition} from './definitions.mjs'
+import {changeDefinition,delegateDefinitions,definitionState,availableDefinitions} from './definitions.mjs'
 
 const canEdit=['owner','editor','reviewer']
 const canReview=['owner','reviewer','publisher']
@@ -29,6 +29,12 @@ export function administration(db,who,method,path,b,test) {
     return restore(db,who,map,inScope,b,path==='/restore/preview')
   }
   if(path==='/definitions'&&post)return changeDefinition(db,who,map,b)
+  if(path==='/definitions/delegate'&&post)return delegateDefinitions(db,who,map,b)
+  if(path==='/definitions/for'&&post){
+    const row=map.get(b.itemId)
+    check(row&&!row.archived&&inScope(row.data)&&role!=='moderator',403)
+    return {definitions:availableDefinitions(map,who,area(row.data,map),row.data.kind)}
+  }
   if(path==='/export'&&post)return exportText(db,who,map,b)
   if(path==='/state'&&method==='GET') {
     const entries=[...map.values()].filter(r=>inScope(r.data))
@@ -36,7 +42,7 @@ export function administration(db,who,method,path,b,test) {
     return {
       version:version(db),
       batches:owner?db.all('SELECT batch FROM imports ORDER BY rowid DESC').map(x=>x.batch):[],
-      definitions:restricted?[]:[...map.definitions.values()].filter(Boolean),
+      ...definitionState(db,who,map),
       tasks:rows(db,'SELECT data FROM tasks ORDER BY rowid DESC').filter(taskScope),
       items:entries.filter(r=>!r.archived).map(r=>restricted?visible(r.data,map):r.data),
       archived:restricted?[]:entries.filter(r=>r.archived).map(r=>r.data),

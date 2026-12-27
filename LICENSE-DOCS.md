@@ -6,6 +6,6 @@ Doporučené uvedení původu: „ROCKFIELD, KubaRund a přispěvatelé projektu
 
 Vlastní programový kód projektu je licencován pod [MIT](LICENSE), pokud soubor výslovně neuvádí jinou licenci. V této fázi repozitář zatím neobsahuje implementaci aplikace.
 
-Rozsah licence končí u obsahu, k jehož licencování máme oprávnění. Odkazy, cizí údaje, fotografie, topa, mapové a výškové podklady, případná data ČHS a dalších poskytovatelů se řídí vlastními podmínkami a nejsou touto licencí nově licencovány. Ze samotné licence nelze odvodit oprávnění k použití ochranných známek, osobních údajů ani názvů způsobem naznačujícím partnerství či schválení.
+Rozsah licence končí u obsahu, k jehož licencování máme oprávnění. Odkazy, cizí údaje, fotografie, topa, mapové a výškové podklady, data externích poskytovatelů se řídí vlastními podmínkami a nejsou touto licencí nově licencovány. Ze samotné licence nelze odvodit oprávnění k použití ochranných známek, osobních údajů ani názvů způsobem naznačujícím partnerství či schválení.
 
 Podrobnosti o původu podkladů: [Zdroje a hranice použití](docs/zdroje.md).

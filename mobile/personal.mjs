@@ -43,3 +43,31 @@ export function stats(entries,year){
     undated:entries.filter(e=>!e.date).length
   }
 }
+// Match only the approved text fields. Local photos never enter the transport.
+export function validateJournal(remote){
+  const rows=remote?.entries
+  if(!Number.isSafeInteger(remote?.version)||remote.version<0||!Array.isArray(rows)||
+     rows.some(r=>!r||Object.keys(r).some(k=>!keys.includes(k)))||
+     new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('Chybná verze deníku')
+  merge([],rows)
+  return remote
+}
+export function reconcile(baseline,local,remote){
+  validateJournal(remote)
+  const same=(a,b)=>keys.every(k=>a[k]===b[k])
+  const devices=new Map(local.map(e=>[e.id,e]))
+  const server=new Map(remote.entries.map(e=>[e.id,e]))
+  const updated=new Map()
+  let changed=false
+  for(const entry of baseline){
+    const l=devices.get(entry.id),r=server.get(entry.id)
+    if(!l||!r||(!same(l,r)&&!same(l,entry)&&!same(r,entry)))
+      throw Error('Změna na obou stranách nebo smazání')
+    if(!same(l,r)&&same(r,entry)){
+      server.set(entry.id,transfer([l])[0])
+      changed=true
+    }else if(!same(l,r))updated.set(entry.id,{...l,...r})
+  }
+  const put=changed?validateJournal({version:remote.version,entries:[...server.values()]}):null
+  return {put,local:local.map(e=>updated.get(e.id)||e),baseline:baseline.map(e=>server.get(e.id))}
+}

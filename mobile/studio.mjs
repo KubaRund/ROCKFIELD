@@ -1,5 +1,5 @@
 import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,popup,catalogPopup,close,toast,read,save} from './ui.mjs'
-import {uid,selection,stats,merge,transfer} from './personal.mjs'
+import {uid,selection,stats,merge,transfer,reconcile,validateJournal} from './personal.mjs'
 import {request,getBase,setBase,saveFile,share} from './transport.mjs'
 
 const split=s=>s.split(',').map(x=>x.trim()).filter(Boolean)
@@ -21,13 +21,64 @@ async function resize(file){
 }
 
 export function studio({all,find,go,openRoute,render}){
-  let user,diaryMode=0,year=currentYear(),tag=''
-  const api=(path,body,method='POST')=>request(path,{method,body,token:user?.token})
+  let user,diaryMode=0,year=currentYear(),tag='',session,feedback=''
+  const stop=()=>{session=null;feedback=''}
+  async function api(path,body,method='POST'){
+    const owner=user,server=getBase()
+    if(owner&&server!==owner.server)throw Error('Změna serveru')
+    try{
+      const data=await request(path,{method,body,token:owner?.token})
+      if(owner!==user||server!==getBase())throw Error('Přihlášení se změnilo')
+      return data
+    }catch(e){
+      if(owner&&owner===user&&e.status===401){
+        stop();user=null
+        if(modal.open)close()
+        render();toast('Přihlášení vypršelo')
+      }
+      throw e
+    }
+  }
+  async function automatic(){
+    const active=session
+    if(!active||active.busy||!user||document.hidden||modal.open)return
+    active.busy=true
+    const current=()=>session===active&&!document.hidden&&!modal.open
+    try{
+      const remote=await api('/journal',undefined,'GET')
+      if(!current())return
+      const before=entries()
+      const next=reconcile(active.baseline,before,remote)
+      if(next.put)await api('/journal',next.put,'PUT')
+      if(!current()||JSON.stringify(before)!==JSON.stringify(entries()))return
+      if(next.local.some((x,i)=>x!==before[i])){
+        save('entries',next.local)
+        render()
+      }
+      active.baseline=next.baseline
+      feedback=''
+    }catch(e){
+      if(session!==active)return
+      if(e.name==='TypeError'||e.name==='AbortError'||e.status===0||e.status>=500||navigator.onLine===false){
+        feedback='Přenos čeká na spojení'
+      }else{
+        stop()
+        feedback='Synchronizace zastavena · zkontrolujte obě verze deníku'
+        if(!modal.open)render()
+      }
+      toast(feedback)
+    }finally{active.busy=false}
+  }
+  window.addEventListener('online',automatic)
+  document.addEventListener('visibilitychange',automatic)
+  setInterval(automatic,60000)
   function profile(){
     const base=inp('URL serveru',getBase(),'url')
     const username=inp('Uživatelské jméno'),password=inp('Heslo','','password')
     async function login(path){
-      user=await api(path,{username:username.value,password:password.value})
+      const result=await api(path,{username:username.value,password:password.value})
+      stop()
+      user={...result,server:getBase()}
       profile();render()
     }
     function erase(path){
@@ -35,6 +86,7 @@ export function studio({all,find,go,openRoute,render}){
       popup('Vzdálený výmaz',el('p',{},path==='/account'?'Odstraníte účet a jeho vzdálené údaje.':'Smažete synchronizovaný deník.'),
         fine('Místní kopie a zálohy zůstanou. Nejdříve je možné udělat zálohu.'),secret,
         btn('Potvrdit výmaz',async()=>{
+          stop()
           await api(path,{password:secret.value},'DELETE')
           if(path==='/account')user=null
           close();render();toast('Výmaz dokončen')
@@ -47,18 +99,26 @@ export function studio({all,find,go,openRoute,render}){
       btn('Použít server',async()=>{
       const previous=getBase()
       setBase(base.value.trim())
-      if(getBase()!==previous)user=null
+      if(getBase()!==previous){stop();user=null}
       close()
       render()
-    })),user?[title(user.username),fine('Synchronizace jen po výběru a potvrzení.'),btn('Synchronizace deníku',syncDialog,'primary'),
-      btn('Odhlásit',async()=>{try{await api('/logout',{})}finally{user=null;profile();render()}}),
+    })),user?[title(user.username),feedback&&fine(feedback),
+      session?[fine('Automatický přenos vybraných zápisů · '+session.baseline.length),
+        btn('Zastavit synchronizaci',()=>{stop();profile();render()})]:
+        [fine('Synchronizace jen po výběru a potvrzení.'),btn('Synchronizace deníku',syncDialog,'primary')],
+      btn('Odhlásit',async()=>{
+        stop()
+        const remote=api('/logout',{})
+        user=null;profile();render()
+        await remote.catch(()=>{})
+      }),
       btn('Smazat deník na serveru',()=>erase('/journal')),btn('Smazat účet',()=>erase('/account'))]:
       [fine('Deník je v tomto zařízení. Přihlášení jej neodešle. Účet je volitelný.'),
         label('Jméno · 3–40 znaků, bez diakritiky',username),label('Heslo · alespoň 8 znaků',password),
         row(btn('Přihlásit',()=>login('/login'),'primary'),btn('Založit účet',()=>login('/register')))],
       btn('Záloha a obnova',backup),
       btn('Smazat místní zápisy',()=>accept('Smažete všechny místní zápisy s obrázky. Server a zálohy zůstanou.',()=>{
-        save('entries',[]);close();render()
+        stop();save('entries',[]);close();render()
       })))
   }
   function preview(data,done){
@@ -66,10 +126,10 @@ export function studio({all,find,go,openRoute,render}){
     popup('Náhled sloučení',fine('Nové včetně konfliktů · '+(changes.entries.length-entries().length)+' / shodné · '+changes.same),
       fine('Konflikty · '+changes.conflicts.length+' · zůstanou obě verze.'),
       changes.conflicts.map(([a,b])=>card(a.note,el('hr'),b.note)),
-      btn('Přidat do telefonu',()=>{save('entries',changes.entries);close();render();done?.()},'primary'))
+      btn('Přidat do telefonu',()=>{stop();save('entries',changes.entries);close();render();done?.()},'primary'))
   }
   async function syncDialog(){
-    const remote=await api('/journal',undefined,'GET')
+    const remote=validateJournal(await api('/journal',undefined,'GET'))
     const local=entries()
     const checks=local.map(()=>el('input',{type:'checkbox'}))
     popup('Synchronizace deníku',fine('Cíl · '+getBase()+' / '+user.username),
@@ -80,17 +140,29 @@ export function studio({all,find,go,openRoute,render}){
         const chosen=transfer(local.filter((e,i)=>checks[i].checked))
         if(!chosen.length)throw Error('Vyberte zápis')
         const merged=merge(remote.entries,chosen)
-        popup('Náhled odeslání',fine('Konflikty · '+merged.conflicts.length+' · zachovat obě verze.'),
-          chosen.map(e=>card(e.note,fine(e.type,' · ',e.date,' · ',e.tags))),
-          btn('Odeslat na server',async()=>{
+        const owner=user
+        let sending=false
+        async function send(auto){
+            if(sending||owner!==user||JSON.stringify(entries())!==JSON.stringify(local))throw Error('Zkontrolujte výběr znovu')
+            sending=true
             try{
               await api('/journal',{entries:merged.entries,version:remote.version},'PUT')
-              close();toast('Odesláno')
+              if(!modal.open||!confirm.isConnected||owner!==user)return
+              stop()
+              if(auto)session={baseline:chosen}
+              close();render();toast(auto?'Synchronizace zapnuta':'Odesláno')
             }catch(e){
               if(e.status!==409)throw e
               popup('Novější verze',fine('Místní zápisy zůstaly zachované. Nejdřív zkontrolujte změny.'),btn('Porovnat',syncDialog))
-            }
-          },'primary'))
+            }finally{sending=false}
+        }
+        const confirm=btn('Odeslat na server',()=>send(false),'primary')
+        popup('Náhled odeslání',fine('Cíl · '+getBase()+' / '+user.username),
+          fine('Konflikty · '+merged.conflicts.length+' · zachovat obě verze.'),
+          chosen.map(e=>card(e.note,fine(e.type,' · ',e.date,' · ',e.tags,' · ',e.routeId||'Bez vazby'))),
+          confirm,!merged.conflicts.length&&[title('Automatická synchronizace'),
+            fine('Odešle výběr a průběžně přenáší jeho úpravy oběma směry při používání aplikace. Nové zápisy a fotografie zůstanou v telefonu. Při smazání nebo konfliktu se přenos zastaví. Odhlášení i zavření aplikace souhlas ukončí.'),
+            btn('Zapnout pro toto přihlášení',()=>send(true))])
       }))
   }
   function backup(){
@@ -126,7 +198,9 @@ export function studio({all,find,go,openRoute,render}){
         const e={id:old?.id||uid(),routeId:route.value,type:type.value,date:date.value,note:note.value,tags:tags.value,photo}
         save('entries',[e,...entries().filter(a=>a.id!==e.id)])
         close();render();toast('Zápis uložen')
+        if(session?.baseline.some(x=>x.id===e.id))automatic()
       },'primary'),old&&btn('Smazat zápis',()=>accept('Odstranit místní zápis i s přílohou?',()=>{
+        if(session?.baseline.some(x=>x.id===old.id))stop()
         save('entries',entries().filter(e=>e.id!==old.id));close();render()
       })))
   }
@@ -160,7 +234,8 @@ export function studio({all,find,go,openRoute,render}){
     tags.setAttribute('aria-label','Filtrovat podle štítku')
     pickYear.setAttribute('aria-label','Sezóna')
     tags.onchange=()=>{tag=tags.value;render()}
-    return box('stack',btn([fine('Soukromý deník'),title(user?.username||'Můj profil'),user?'Synchronizace na přání':'Bez účtu · jen v telefonu'],profile,'profile'),
+    return box('stack',btn([fine('Soukromý deník'),title(user?.username||'Můj profil'),
+      feedback||(session?'Automatická synchronizace · '+session.baseline.length:user?'Synchronizace na přání':'Bez účtu · jen v telefonu')],profile,'profile'),
       group(['Zápisy','Oblíbené','Sezóna'],diaryMode,i=>{diaryMode=i;render()}),
       diaryMode===0?[tags,local.length?local.filter(e=>!tag||split(e.tags).includes(tag)).sort(byDate).map(entryCard):fine('Zatím tu nemáte žádný zápis.')]:
       diaryMode===1?[fine('Uložené záložky · '+favs().length),favs().map(f=>{

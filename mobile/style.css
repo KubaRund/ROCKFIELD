@@ -78,11 +78,7 @@ aside{position:fixed;bottom:12%;left:50%;transform:translateX(-50%);background:v
 .empty{margin:20px 0;align-items:center;text-align:center}
 .empty svg{width:52px;height:52px;color:var(--accent);margin-bottom:18px}
 img{max-width:100%;border-radius:8px}
-@media print{
-  body>*:not(main),main>*:not(.printable),.noPrint,button,dialog,aside{display:none!important}
-  html,body,main,.printable *{height:auto;overflow:visible;background:white!important;color:black!important}
-  details:not([open])>*{display:block}
-}
+#rf-print{display:none}
 /* Real points only. No fallback geography or artwork. */
 .rf-atlas{height:100%;min-height:640px;display:grid;grid-template-rows:59% 41%;position:relative;background:var(--soft)}
 .rf-frame{display:flex;flex-direction:column;gap:8px;padding:12px 14px 18px;overflow:auto}
@@ -174,7 +170,6 @@ main .search{gap:9px;justify-content:flex-start;text-align:left}
 .rf-detail>.card{gap:0;margin:13px 0}
 .rf-detail>.rf-source{gap:8px}
 .rf-detail .card details:last-child{border-bottom:0}
-.rf-on-paper{display:none}
 .chip{background:var(--soft);border-color:var(--accent)}
 .rf-facts p,.card details p{margin:.25rem 0 .6rem}
 
@@ -224,14 +219,24 @@ body{grid-template-rows:auto minmax(0,1fr) auto auto}
   nav button svg{display:none}
 }
 @media print{
-  body,main,.rf-detail{display:block;height:auto!important;overflow:visible!important;margin:0;max-width:none;padding:0}
-  .rf-on-paper{display:block;border-block:3px double;padding:10px 0}
-  .rf-fields, .rf-detail .card, .rule{break-inside:avoid}
-  .rf-facts{display:block}
-  .rf-title{border-bottom:1px solid}
-  details::details-content{content-visibility:visible}
-  .rf-title .grade{font-size:2rem}
-  .rf-detail .card,.caution{box-shadow:none;border:1px solid black}
+  @page{margin:16mm}
+  body>*:not(#rf-print),dialog,dialog::backdrop{display:none!important}
+  html,body,body[data-theme]{
+    display:block;height:auto;margin:0;max-width:none;padding:0;box-shadow:none;
+    background:white;color:black;color-scheme:light
+  }
+  #rf-print{display:block;color:black;font:12pt/1.4 Arial,sans-serif;overflow-wrap:anywhere}
+  #rf-print :is(h1,h2,h3,dt){display:block;break-after:avoid;letter-spacing:normal}
+  #rf-print h2{margin-top:12pt;padding-top:5pt;border-top:1pt solid}
+  #rf-print h3{margin:8pt 0 0;font-size:1em}
+  #rf-print .print-warning{font-weight:bold;border:2pt solid;padding:7pt}
+  #rf-print :is(p,dl,.stack,.rule){display:block;margin:4pt 0;orphans:3;widows:3}
+  #rf-print .rule>b{margin-right:6pt}
+  #rf-print small{display:inline;color:black;font:inherit}
+  #rf-print .stack small{display:block}
+  #rf-print :is(section,.rule,dl>div,.print-warning){break-inside:avoid}
+  #rf-print dt{display:inline;font-weight:bold;margin-right:6pt}
+  #rf-print dd{display:inline;margin:0;white-space:pre-line}
 }
 #brand{gap:6px;padding-block:calc(3px + env(safe-area-inset-top)) 2px}
 #brand button{font-size:.81rem;padding:4px 10px;flex-shrink:0}

@@ -7,11 +7,24 @@ const settings=()=>JSON.parse(localStorage.getItem('rf.offline')||'null') ||
   {auto:false,radius:10,limit:500,wifi:true}
 const writeSettings=s=>localStorage.setItem('rf.offline',JSON.stringify(s))
 const bytes=x=>new TextEncoder().encode(JSON.stringify(x)).length
-const valid=x=>x?.demo===false && x.verified===true && x.source?.trim() &&
-  Date.parse(x.checkedAt)<=Date.now() && x.rights?.online && /^[A-Za-z0-9_-]+$/.test(x.id)
-const usable=p=>p.verified===true && p.author && p.license && p.rights?.online
-const permittedPhoto=p=>usable(p)&&p.rights.offline
-const unexpired=x=>!x.expiresAt||Date.now()<Date.parse(x.expiresAt)
+const text=x=>typeof x==='string'&&x.trim().length>0
+const source=x=>text(x)&&! /\bdemo\b|syntetick|synthetic/i.test(x)
+const valid=x=>x?.demo===false && x.synthetic!==true && x.verified===true && source(x.source) &&
+  Date.parse(x.checkedAt)<=Date.now() && x.rights?.online===true && /^[A-Za-z0-9_-]+$/.test(x.id)
+const unexpired=x=>x.expiresAt==null||Date.now()<Date.parse(x.expiresAt)
+const usable=p=>p?.verified===true&&p.synthetic!==true&&p.demo!==true&&p.rights?.online===true&&
+  unexpired(p)&&text(p.id)&&text(p.author)&&text(p.license)&&text(p.alt)&&source(p.source)&&
+  Number.isSafeInteger(p.bytes)&&p.bytes>0&&p.bytes<=2097152&&/^[a-f0-9]{64}$/.test(p.sha256)
+const permittedPhoto=p=>usable(p)&&p.rights.offline===true
+async function digest(text){
+  const raw=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))
+  return [...new Uint8Array(raw)].map(x=>x.toString(16).padStart(2,'0')).join('')
+}
+export async function verifyPhoto(p,src){
+  return usable(p)&&typeof src==='string'&&src.length===p.bytes&&
+    /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+={0,2}$/.test(src)&&
+    await digest(src)===p.sha256
+}
 const parents={sector:'area',rock:'sector',route:'rock'}
 
 export function merge(previous,delta){
@@ -20,6 +33,8 @@ export function merge(previous,delta){
   const map=new Map(previous.items.map(x=>[x.id,x]))
   const changes=[]
   const packs={...previous.packs}
+  const ids=[...delta.deleted,...delta.items.map(x=>x.id)]
+  if(new Set(ids).size!==ids.length)throw Error('Duplicitní položka.')
   for(const id of delta.deleted){
     if(map.has(id))changes.push('Staženo z katalogu · '+id)
     map.delete(id)
@@ -32,7 +47,11 @@ export function merge(previous,delta){
       const diff=old?Object.keys({...old,...obj}).filter(k=>JSON.stringify(old[k])!==JSON.stringify(obj[k])):[]
       changes.push((old?'Změna':'Přidáno')+' · '+obj.name+(diff.length?' ('+diff.join(', ')+')':''))
     }
-    const photos=(obj.photos||[]).filter(usable).map(p=>({...p,lines:(p.lines||[]).filter(l=>l.verified===true)}))
+    if(old&&(obj.revision<=old.revision||obj.kind!==old.kind))throw Error('Neplatná revize.')
+    const photos=(obj.photos||[]).filter(usable).map(p=>{
+      if('src' in p)throw Error('Neočekávaná příloha.')
+      return {...p,lines:(p.lines||[]).filter(l=>l.verified===true&&l.synthetic!==true&&l.demo!==true)}
+    })
     map.set(obj.id,{...obj,photos})
     delete packs[obj.id]
   }
@@ -48,33 +67,51 @@ export function merge(previous,delta){
 
 // Offline rights are inherited restrictively. A child cannot leak a withdrawn ancestor.
 export function permitted(snapshot,staging=false){
-  const keep=new Set()
+  const keep=new Set(),live=new Map()
+  const expired=snapshot.reviewAt!=null&&!(Date.now()<Date.parse(snapshot.reviewAt))
   for(const kind of ['area','sector','rock','route']){
     for(const x of snapshot.items){
-      if(x.kind===kind&&valid(x)&&x.rights.offline&&
-        (kind==='area'||keep.has(x.parentId)))keep.add(x.id)
+      if(x.kind===kind&&valid(x)&&x.rights.offline===true&&
+        (kind==='area'||keep.has(x.parentId))){
+        keep.add(x.id)
+        if(!expired&&unexpired(x)&&(kind==='area'||live.has(x.parentId)))live.set(x.id,x)
+      }
     }
   }
   const packs=Object.fromEntries(Object.entries(snapshot.packs||{}).filter(([id])=>keep.has(id)))
-  const liveRoutes=new Set(snapshot.items.filter(x=>x.kind==='route'&&keep.has(x.id)&&unexpired(x)).map(x=>x.id))
   const items=snapshot.items.filter(x=>keep.has(x.id)).map(x=>{
     const row={...x}
-    if(!unexpired(x)){
-      for(const field of ['lat','lon','access','approach','descent','protection','description'])delete row[field]
+    if(!live.has(x.id)){
+      for(const field of ['lat','lon','access','approach','descent','protection','description','length'])delete row[field]
       delete packs[x.id]
       row.photos=[]
       row.restrictions=(x.restrictions||[]).map(r=>({...r,verified:false}))
       return row
     }
     row.photos=(x.photos||[]).filter(permittedPhoto).map(p=>{
-      const copy={...p,lines:(p.lines||[]).filter(l=>liveRoutes.has(l.routeId)&&l.verified)}
+      const copy={...p,lines:(p.lines||[]).filter(l=>live.get(l.routeId)?.parentId===x.id&&
+        l.verified===true&&l.synthetic!==true&&l.demo!==true&&unexpired(l)&&
+        (l.rights===undefined||l.rights.online===true&&l.rights.offline===true))}
       if(!staging&&!Object.hasOwn(packs,x.id))delete copy.src
       return copy
     })
     return row
   })
-  const expired=snapshot.reviewAt && Date.parse(snapshot.reviewAt)<=Date.now()
   return {...snapshot,online:false,items,packs,changes:[],expired:!!expired}
+}
+export async function checkCache(snapshot){
+  const copy=permitted(snapshot)
+  for(const item of copy.items){
+    if(!Object.hasOwn(copy.packs,item.id))continue
+    for(const photo of item.photos){
+      if(!await verifyPhoto(photo,photo.src)){
+        for(const p of item.photos)delete p.src
+        delete copy.packs[item.id]
+        break
+      }
+    }
+  }
+  return copy
 }
 export function disconnect(){
   guide=permitted(guide)
@@ -114,7 +151,9 @@ async function disk(value){
 }
 export async function verifyOffline(snapshot,pkg){
   const {manifest:m}=pkg
-  const index=new Map(snapshot.items.map(x=>[x.id,x]))
+  const expected=permitted(snapshot,true).items
+  for(const item of expected)for(const p of item.photos)delete p.src
+  const index=new Map(expected.map(x=>[x.id,x]))
   const fail=()=>{throw Error('Neshoda offline vydání. Kopie byla pozastavena.')}
   const sync=pkg.sync||{version:snapshot.version,items:pkg.order.map(([id,hasPhotos])=>{
     if(!index.has(id))fail()
@@ -126,14 +165,10 @@ export async function verifyOffline(snapshot,pkg){
       m.baseVersion!==0||sync.deleted.length||!Number.isFinite(Date.parse(m.generatedAt))||
       Date.parse(m.generatedAt)>Date.now()+60000||
       (m.reviewAt!==null&&!(Date.now()<Date.parse(m.reviewAt))))fail()
-  const hash=async value=>{
-    const raw=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))
-    return [...new Uint8Array(raw)].map(x=>x.toString(16).padStart(2,'0')).join('')
-  }
+  const hash=value=>digest(JSON.stringify(value))
   const sorted=[...sync.items].sort((a,b)=>a.id===b.id?0:a.id<b.id?-1:1)
   if(m.syncHash!==await hash(sync)||m.targetHash!==await hash({version:sync.version,items:sorted}))fail()
-  const expected=permitted(snapshot).items
-  if(expected.length!==sync.items.length||snapshot.items.some(x=>x.photos?.length))fail()
+  if(expected.length!==sync.items.length)fail()
   if(new Set(sync.items.map(x=>x.id)).size!==sync.items.length)fail()
   for(const row of sync.items){
     const r={...index.get(row.id)}
@@ -149,25 +184,28 @@ export function refreshGuide(){
 async function refresh(){
   if(!getBase())return guide
   if(!loaded){
-    try{guide=permitted(await disk()||blank());loaded=true}catch{lastError='Nelze načíst úložiště.'}
+    try{
+      const copy=await checkCache(await disk()||blank())
+      if(copy.integrity&&!copy.expired)await verifyOffline(copy,copy.integrity)
+      guide=copy;loaded=true;paused=copy.paused===true
+    }catch{lastError='Nelze ověřit úložiště.'}
   }
   if(active)return guide
-  let next
+  let next,received=false
   try{
     const since=guide.online&&!guide.withdrawn?guide.version:0
     const delta=await request('/sync?since='+since+'&lite=1&compact=1')
+    received=true
     next=merge(since&&!delta.withdrawn?guide:blank(),delta)
     next.withdrawn=!!delta.withdrawn
+    if(next.withdrawn)paused=true
+    next.paused=paused
+    next.queue=next.withdrawn?[]:pending({...next,queue:guide.queue}).map(x=>[x.id,x.revision])
     next.redraw=delta.items.length>0||delta.deleted.length>0
-    if(delta.offline||globalThis.Rockfield){
-      try{
-        await verifyOffline(next,delta.offline)
-        next.reviewAt=delta.offline.manifest.reviewAt
-      }catch(e){
-        guide=blank()
-        await disk(null)
-        throw e
-      }
+    if(delta.offline||globalThis.Rockfield||guide.integrity){
+      await verifyOffline(next,delta.offline)
+      next.reviewAt=delta.offline.manifest.reviewAt
+      if(delta.offline.order)next.integrity=delta.offline
     }
     if(!since){
       // A full refresh after reconnect may reuse only unchanged permitted files.
@@ -176,12 +214,19 @@ async function refresh(){
         if(old?.revision!==row.revision||!Object.hasOwn(guide.packs,row.id))continue
         for(const p of row.photos.filter(permittedPhoto)){
           const cached=old.photos.find(x=>x.id===p.id)
-          if(cached?.src)p.src=cached.src
+          if(cached?.src&&await verifyPhoto(p,cached.src))p.src=cached.src
         }
-        next.packs[row.id]=guide.packs[row.id]
+        if(row.photos.filter(permittedPhoto).every(p=>p.src))next.packs[row.id]=guide.packs[row.id]
       }
     }
-  }catch(e){lastError=e.message; return disconnect()}
+  }catch(e){
+    if(received){
+      guide=blank()
+      await disk(null).catch(()=>{})
+    }
+    lastError=e.message
+    return disconnect()
+  }
   guide=next
   try{await disk(next);lastError=''}catch{
     lastError='Kopii se nepodařilo uložit. Zkontrolujte volné místo.'
@@ -192,27 +237,45 @@ async function refresh(){
 
 export async function openPhotos(id){
   const item=guide.items.find(x=>x.kind==='rock'&&x.id===id)
-  if(globalThis.Rockfield||!item||!guide.online||!unexpired(item))throw Error('Podklad není dostupný.')
+  if(!item||!guide.online||!unexpired(item))throw Error('Podklad není dostupný.')
   const fresh=await request('/items/'+encodeURIComponent(id))
   if(!valid(fresh)||fresh.id!==id||fresh.revision!==item.revision||!guide.online||
      !guide.items.includes(item))throw Error('Změna vydání. Aktualizujte katalog.')
+  const accepted=[]
   for(const p of item.photos.filter(usable)){
-    const file=fresh.photos?.find(x=>x.id===p.id&&usable(x))
-    if(file&&/^data:image\/(png|jpeg);base64,/.test(file.src))p.src=file.src
+    const file=fresh.photos?.find(x=>x.id===p.id)
+    if(!file||file.verified!==true||file.rights?.online!==true||
+       file.rights.offline!==p.rights.offline||file.sha256!=null&&file.sha256!==p.sha256||
+       !await verifyPhoto(p,file.src))throw Error('Přílohu nelze ověřit.')
+    accepted.push([p,file.src])
   }
+  if(!unexpired(item)||!guide.online||!guide.items.includes(item)||
+     guide.reviewAt&&!(Date.now()<Date.parse(guide.reviewAt)))throw Error('Platnost vydání skončila.')
+  for(const [p,src] of accepted)p.src=src
   return item
 }
 function packageSize(rock){
   return bytes(rock)+rock.photos.reduce((n,p)=>n+(p.src?0:p.bytes||0),0)
 }
 const stored=snap=>Object.values(snap.packs).reduce((n,p)=>n+p.size,0)
+function pending(snapshot){
+  const wanted=new Map(snapshot.queue||[])
+  return permitted(snapshot).items.filter(x=>x.kind==='rock'&&unexpired(x)&&
+    wanted.get(x.id)===x.revision&&!Object.hasOwn(snapshot.packs,x.id))
+}
+async function queue(selection){
+  if(active)return
+  guide.queue=selection.map(x=>[x.id,x.revision])
+  guide.paused=paused=false
+  await disk(guide)
+}
 async function transfer(ids,automatic,progress=()=>{}){
   if(active)return false
   active=true
   try{
     for(const id of ids){
       const opts=settings()
-      if(paused||(automatic&&!opts.auto))return false
+      if(paused||!guide.online||document.hidden||(automatic&&!opts.auto))return false
       const row=permitted(guide).items.find(x=>x.kind==='rock'&&x.id===id)
       if(!row||!unexpired(row)||Object.hasOwn(guide.packs,id))continue
       const size=packageSize(row)
@@ -223,13 +286,16 @@ async function transfer(ids,automatic,progress=()=>{}){
       progress(row.name)
       const live=guide.items.find(x=>x.id===id)
       if(row.photos.some(p=>!p.src))await openPhotos(id)
-      if(paused||(automatic&&!settings().auto)||!guide.items.includes(live))return false
+      if(paused||!guide.online||document.hidden||(automatic&&!settings().auto)||!guide.items.includes(live))return false
       const updated=permitted(guide,true).items.find(x=>x.id===id)
       if(!updated||updated.photos.some(p=>!p.src))throw Error('Neúplný balíček.')
       if(!allowed(settings(),isWifi(),stored(guide)+bytes(updated)))return false
       const packs={...guide.packs,[id]:{size:bytes(updated),at:new Date().toISOString()}}
-      await disk({...guide,packs})
+      const queue=(guide.queue||[]).filter(([queued])=>queued!==id)
+      await disk({...guide,packs,queue})
+      if(!guide.items.includes(live))return false
       guide.packs=packs
+      guide.queue=queue
     }
     lastError=''
     return true
@@ -238,10 +304,14 @@ async function transfer(ids,automatic,progress=()=>{}){
 }
 export async function autoDownload(snapshot){
   const s=settings()
-  if(!s.auto||paused||!snapshot.online||active||!allowed(s,isWifi(),stored(snapshot)))return false
+  if(paused||!snapshot.online||active||!allowed(s,isWifi(),stored(snapshot)))return false
+  const wanted=pending(snapshot)
+  if(wanted.length&&!await transfer(wanted.map(x=>x.id),false))return false
+  if(!s.auto||!snapshot.items.some(x=>x.kind==='rock')||document.hidden)return false
   try{
     const here=await locate()
-    return transfer(nearby(snapshot.items,here,s.radius),true)
+    if(!guide.online||guide.version!==snapshot.version||!settings().auto)return false
+    return transfer(nearby(permitted(snapshot).items,here,settings().radius),true)
   }catch{lastError='Poloha není dostupná. Použijte ruční výběr.';return false}
 }
 
@@ -274,8 +344,7 @@ export function offlineView(container,snapshot,selectedIds,onChange){
     input.onchange=async()=>{
       opts[key]=input.checked
       writeSettings(opts)
-      if(key==='auto'&&opts.auto){
-        paused=false
+      if((key==='auto'&&opts.auto)||(key==='wifi'&&!opts.wifi)){
         await autoDownload(snapshot)
         onChange()
       }
@@ -292,7 +361,8 @@ export function offlineView(container,snapshot,selectedIds,onChange){
   status.setAttribute('role','status')
   const mb=n=>(n/1048576).toLocaleString('cs',{maximumFractionDigits:3})+' MB'
   const test=button('Vyzkoušet bez sítě',async()=>{
-    const copy=permitted(await disk()||blank())
+    const copy=await checkCache(await disk()||blank())
+    if(copy.integrity&&!copy.expired)await verifyOffline(copy,copy.integrity)
     const missing=[]
     for(const item of copy.items.filter(x=>x.kind==='rock')){
       if(!item.photos.length)missing.push(item.name+' · bez fotografie')
@@ -306,7 +376,7 @@ export function offlineView(container,snapshot,selectedIds,onChange){
     status.textContent='Místní kontrola · '+copy.items.length+' položek. Omezení neověřena. '+missing.join(' / ')
   })
   const manual=button('Stáhnout výběr',async()=>{
-    paused=false
+    await queue(selection)
     await transfer(selection.map(r=>r.id),false,name=>status.textContent='Ukládám · '+name)
     onChange()
   })
@@ -324,17 +394,24 @@ export function offlineView(container,snapshot,selectedIds,onChange){
     node('p','Verze '+snapshot.version+' · '+local.items.length+' povolených položek'),
     node('small',snapshot.downloadedAt?'Staženo '+new Date(snapshot.downloadedAt).toLocaleString('cs'):'Katalog dosud nebyl stažen.'),
     node('p','Balíčky '+mb(stored(local))+' z '+opts.limit+' MB'),test,
-    button('Aktualizovat',async()=>{await refreshGuide();onChange()})),
+    button('Aktualizovat',async()=>{await autoDownload(await refreshGuide());onChange()})),
     card(node('h3','Výběr ze seznamu'),node('p',selection.length+' skal · navíc '+mb(size)),
-      node('small','Text se obnovuje s katalogem. Balíčky zahrnují dostupné snímky a ověřené linie. Mapové dlaždice nejsou k dispozici.'),
+      node('small','Text se obnovuje s katalogem. Balíčky zahrnují dostupné snímky a ověřené linie. Mapové dlaždice se do balíčků neukládají. Nový výběr nahradí čekající frontu.'),
       ...selection.map(r=>node('small',r.name+' · '+r.photos.length+' snímků · '+r.photos.flatMap(p=>p.lines||[]).length+' linií')),
+      node('small','Čeká na stažení · '+pending(local).length),
       manual,button(paused?'Pokračovat':'Pozastavit',async()=>{
-        paused=!paused
-        if(!paused)await transfer(selection.map(r=>r.id),false)
+        guide.paused=paused=!paused
+        await disk(guide)
+        if(!paused)await autoDownload(guide)
+        onChange()
+      }),button('Zrušit čekající výběr',async()=>{
+        guide.queue=[]
+        guide.paused=paused=true
+        await disk(guide)
         onChange()
       })),
     card(node('h3','Automatické stahování'),
-      node('small','Při otevření a během používání. Poloha pro výběr okolí zůstane v zařízení a neukládá se.'),
+      node('small','Při otevření a během používání. Poloha pro výběr okolí zůstane v zařízení a neukládá se. Volba sítě i limit platí pro balíčky. Katalog se aktualizuje nezávisle.'),
       choice('Okruh v km','radius',[1,5,10,20,50,100]),choice('Limit v MB','limit',[5,50,100,500,1000]),
       check('Jen přes Wi-Fi','wifi'),check('Skály v okolí','auto'),
       node('small',isWifi()?'Připojeno k Wi-Fi':'Wi-Fi nelze potvrdit. Při omezení na Wi-Fi se balíčky nestahují.')),

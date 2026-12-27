@@ -80,6 +80,12 @@ function route(db,req,url,b,test,registry,restricted) {
     if(restricted&&publish)authorizePublication(db,publish[1],registry)
     return result
   }
+  if(restricted&&method==='POST'&&(path==='/reports'||path==='/reports/photo-check')){
+    check(typeof b.itemId==='string'&&b.itemId.length<=80)
+    // A cached link cannot open a new case after withdrawal. Existing cases
+    // stay available to their authors, including withdrawal of private data.
+    distribution(db,'/items/'+b.itemId,new URLSearchParams(),registry)
+  }
   return personal(db,who,method,path,b)
 }
 export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS,reportRegistry=process.env.RF_REPORT_APPROVALS}={}) {

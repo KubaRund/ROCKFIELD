@@ -21,7 +21,7 @@ async function strict(t){
   const dir=mkdtempSync(join(tmpdir(),'rf-transfer-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   const registry=join(dir,'private.json')
-  const {client,staff,base}=await setup(t,undefined,{registry})
+  const {client,staff,base,user}=await setup(t,undefined,{registry})
   const writer=await staff('writer')
   const editor=await staff('checker')
   const put=rows=>writeFileSync(registry,JSON.stringify(rows))
@@ -33,7 +33,7 @@ async function strict(t){
     await b(path+'approve',{})
     await b(path+'publish',{},status)
   }
-  return {a,b,get:client(),put,publish,writer,staff,base}
+  return {a,b,get:client(),put,publish,writer,staff,base,user}
 }
 
 test('exact import grants are per row and batch writes are atomic, idempotent and private',async t=>{
@@ -115,6 +115,22 @@ async function hierarchy(t){
   for(const item of sourceRows)await api.publish(item)
   return {...api,grants}
 }
+
+test('withdrawing publication also closes direct submissions for the invisible item',async t=>{
+  const {user,put,a,get}=await hierarchy(t)
+  const {call}=await user('feedback_test')
+  const b={itemId:sourceRows[3].id,type:'report',unknownTime:true,reason:'TEST',source:'TEST'}
+  await call('/reports',b)
+  const {version}=await get('/sync')
+  await a('/packages',{version,action:'pause',reason:'TEST'})
+  await call('/reports',b,404)
+  const current=await get('/sync')
+  await a('/packages',{version:current.version,action:'resume',reason:'TEST'})
+  put([])
+  await call('/reports',b,404)
+  assert.equal((await call('/reports')).reports.length,1)
+  assert.equal((await a('/state')).reports.length,1)
+})
 
 test('real strict API to mobile: download on request, persist, withdraw, clear offline copy',
   {skip:!process.env.RF_PLAYWRIGHT},async t=>{

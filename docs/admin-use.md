@@ -53,4 +53,6 @@ Vlastník přiřadí položce kontrolované pole, prioritu, zadání, termín v 
 
 Pro izolované průchody v prohlížeči nastavte `RF_PLAYWRIGHT` na cestu k lokálnímu vstupnímu modulu Playwright a volitelně `RF_CHROME` na spustitelný soubor Chrome. Spusťte `node --test --test-concurrency=1 admin/*.test.mjs tests/policy-browser.test.mjs`. Testy používají dočasnou databázi, vlastní přihlášení, syntetické vstupy výhradně v testech a skutečné místní API. Bez nastaveného Playwright se průchody v prohlížeči přeskočí.
 
-Oproti úplné studii D13 zbývají globální číselníky a vlastní typy, hromadná obnova, jemnější pravidla rozsahu a licencí, přílohy hlášení a nezávislé provozní ověření identity. Distribuce spravuje jediný katalog. Samostatná vydání pro vybraná území a vlastní kombinace vrstev zatím správce nevytváří.
+Verze 0.3 přidává [číselníky a vlastní pole](ciselniky.md), [hromadnou obnovu a návrat importu](obnova.md) a [samostatná vydání vybraných oblastí a vrstev](regions.md). V každém případě se kontroluje přesná revize a příslušná oprávnění. Mapový výřez se ukládá samostatně.
+
+Oproti úplné studii D13 zbývají místní varianty globálních definic, převody typů, redakční kolekce, jemnější pravidla rozsahu a licencí, přílohy hlášení a nezávislé provozní ověření identity.

@@ -1,4 +1,4 @@
-# ROCKFIELD 0.2 · telefon, offline balíčky a soukromí
+# ROCKFIELD 0.3 · telefon, offline balíčky a soukromí
 
 ## Práce bez účtu
 
@@ -8,8 +8,18 @@ V **Offline** lze před přenosem zkontrolovat rozsah, odhad velikosti, počty s
 
 - Volba **Jen přes Wi-Fi** a limit úložiště se týkají balíčků. Textový katalog a výslovné prohlížení online obrázků se přenášejí samostatně. Pokud zařízení neumí druh sítě potvrdit, při volbě Wi-Fi balíčky počkají.
 - Ručně vybraná fronta se ukládá ke konkrétnímu serveru a revizím. Nový ruční výběr ji nahrazuje. Po obnovení spojení se pokračuje po jednotlivých skalách. Přerušený soubor se stáhne znovu. Pozastavení přežije restart. Po odvolání vydání se fronta zruší a přenos zůstane pozastavený.
-- **Vyzkoušet bez sítě** načte místní kopii, ověří integritu a vyzkouší dekódování obrázků. Odebrání příloh neovlivní osobní snímky u zápisů. Mapové dlaždice nejsou součástí těchto balíčků.
+- **Vyzkoušet bez sítě** ověří celou místní kopii. Počty a zkoušku dekódování obrázků omezí podle aktivních oblastí a vrstev. Odebrání příloh neovlivní osobní snímky u zápisů. Mapové dlaždice nejsou součástí těchto balíčků.
 - **Terén** v záhlaví zvětší ovládání a zvýší kontrast. Druhým stiskem se vrátíte k předchozímu motivu. Použitelnost v rukavicích a na přímém slunci vyžaduje ověření na skutečném telefonu.
+
+## Vydané oblasti
+
+V **Offline → Najít vydání oblastí** uvidíte výběry připravené v [redakci](regions.md). Před potvrzením zkontrolujte území, velikost a vrstvy. **Použít pro offline** ověří verzi, oprávnění a oba otisky. Bez sítě uvidíte pouze vybrané oblasti a vrstvy. Online zůstává k dispozici celý povolený katalog.
+
+V jednom okamžiku je aktivní jeden výběr. Používá společnou kopii povolených textů a předem uložené soubory. Jeho nové přílohy respektují nastavený limit a Wi-Fi. Přepnutí výběru nahrazuje čekající frontu. **Odebrat výběr oblastí** odstraní výběr a přílohy stažené pro něj. Zachová soubory, které už byly v zařízení před výběrem. Pokud po úspěšné aktualizaci katalogu nelze potvrdit platnost oblastního vydání, klient je vyřadí a vrátí se ke společné povolené kopii. Odvolání celého katalogu vyřadí i tuto kopii.
+
+Pokud se místní výběr poškodí, aplikace jej skryje. Až po samostatném ověření úplné kopie nabídne **Vrátit se ke společné kopii**.
+
+Předvolby filtrů uchovávají vaše názvy a hledané texty. Zvolená obtížnost a vlastní pole katalogu se ukládají jen jako otisky. Při použití se porovnají s dostupnými hodnotami. Nedostupná podmínka zablokuje výsledky, dokud ji neodeberete.
 
 ## Kontrola vydání
 

@@ -1,4 +1,4 @@
-# Mapa a terén v testovací verzi 0.2.0
+# Mapa a terén v místním sestavení
 
 V připojené aplikaci je **Mapa ČR a terén** na kartě Mapa dostupná i s prázdným katalogem. U vydaných poloh otevřete **Vrstvy**. Souřadnice WGS 84 zadejte ručně nebo si je nechte vyplnit ze zařízení. Střed i přibližnou šířku zkontrolujte před potvrzením. Volba 3D přidá načtení skutečných výšek. Bez nich zbude 2D mapa. Průvodce polohy skal z mapy neodvozuje.
 

@@ -1,4 +1,4 @@
-# Stav místní testovací verze 0.2.0
+# Stav místní testovací verze 0.3.0
 
 Android, mobilní web, redakce a server se SQLite běží místně. **Katalog zůstává prázdný.** Žádné skutečné skály, cesty, obrázky ani zákresy nebyly převzaty. ČÚZK poskytuje na vyžádání skutečný topografický výřez a výškový model. Nejde o potvrzení přístupu.
 
@@ -15,8 +15,8 @@ Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí kon
 | F05 | Posun mění zobrazení. Až Hledat zde omezí výsledky na výřez. | guide-entry, viewport |
 | F06 | Posledních deset otevřených cest lze vymazat a další ukládání vypnout. | guide-entry |
 | F07 | Výchozí místo a přístup mají vlastní řádky se zdrojem. Přístup při nejistotě zůstává neověřený. | guide-entry, visible-guide |
-| F08 | Výběr ukáže odhad prostoru, počty snímků a linií po skalách. Text se aktualizuje zvlášť. | mobile-media, qa |
-| F09 | Zkouška čte místní kopii, ověřuje otisky, otevírá snímky a vypisuje chybějící údaje. | mobile-media |
+| F08 | Výběr ukáže odhad prostoru, počty snímků a linií po skalách. Oblastní vydání může mít jen text, také fotografie nebo i zákresy. | mobile-media, qa, region-mobile, server/registry |
+| F09 | Zkouška čte místní kopii, ověřuje otisky, otevírá snímky a vypisuje chybějící údaje. | mobile-media, server/registry |
 | F10 | Přílohy lze odebrat po skalách. Deník zůstane beze změny. | qa |
 | F11 | Fronta přežije restart a naváže po dokončených skalách. Přerušený soubor se přenese znovu. | mobile-media |
 | F12 | Ručně připnutý bod návratu zůstane v zařízení a lze jej smazat. Bez trasování. | guide-entry, simulovaná poloha |
@@ -24,7 +24,7 @@ Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí kon
 | F14 | Neznámá stupnice se označí přímo u stupně. | mobile/guide, mobile/app |
 | F15 | Rozmezí vyžaduje doložené pořadí stejné stupnice. Převody se neprovádějí. | mobile/guide |
 | F16 | Porovnání dvou cest vedle sebe zachová nejistotu a mezery. | guide-entry |
-| F17 | Předvolba zachová filtr a vypíše nedostupné podmínky i po nové revizi. | guide-entry |
+| F17 | Předvolba zachová filtr a vypíše nedostupné podmínky i po nové revizi. | guide-entry, ciselniky |
 | F19 | Podklad lze zobrazit samostatně nebo s ověřeným topem. | topo, server/registry |
 | F20 | Zvětšení a návrat na celek tlačítky i dotykem. | topo |
 | F21 | Výběr linie a řádku je propojený jen u ověřené vazby na cestu téže skály. | topo, server/registry |
@@ -38,7 +38,7 @@ Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí kon
 | F29 | Souhrn rozlišuje dny, přelezy, pokusy a nedatované záznamy. | mobile-private |
 | F30 | Obnově předchází kontrola duplicit a konfliktů. Záloha je čitelný soubor včetně osobních snímků. | mobile-private |
 | F31 | Detail rozlišuje datum zdroje, kontroly a stažení. Chybějící datum se neodhaduje. | guide-entry |
-| F32 | Omezení mají vlastní úroveň, zdroj, časy a stav. Při výpadku, rozporu či expiraci neslibují volný přístup. | visible-guide, mobile-field, qa |
+| F32 | Přehled pro vyfiltrované cesty i detail uvádějí úroveň, zdroj, časy a stav. Při výpadku, rozporu či expiraci neslibují volný přístup. | guide-entry, visible-guide, mobile-field, qa |
 | F33 | Přehled uvádí čísla posledních dvou porovnaných vydání a změněná pole. Po úplném načtení bez předchozí verze změny neodhaduje. | guide-entry |
 | F34 | Hlášení má čas pozorování i přijetí a samostatnou moderaci. Přílohy hlášení zatím chybí. | mobile-private, server/private |
 | F37 | Terénní přepínač zvětší prvky a zvýší kontrast, vrátí předchozí motiv. Reálné slunce a rukavice čekají na zkoušku. | mobile-field |
@@ -56,6 +56,12 @@ Tabulka hodnotí [40 vybraných funkcí](funkce.md). Každý řádek uvádí kon
 - [Správa](admin-use.md) podporuje ruční redakci, revize polí, nezávislé schválení, import, textový export, moderaci, termíny, dočasná oprávnění a audit. [Server](server.md) vynucuje samostatné souhlasy registru a umožňuje prověřit, pozastavit nebo obnovit celé vydání. Přímý dotaz na API má stejné podmínky jako formulář.
 - **Přejímka** podle [návodu](testovani.md) začíná prázdným katalogem. Postup ověří přenos až k mobilnímu klientovi, smazání odvolaných podkladů, zachování osobního zápisu a kontrolu souborů podepsaného APK. Část s živou mapou je záměrně oddělená od automatických testů bez sítě.
 
+## Doplňky redakce ve verzi 0.3
+
+- [Číselníky](ciselniky.md) zahrnují stupnice, šest typů hodnot a filtrování na telefonu. Údaje patří ke konkrétní kontrolované revizi.
+- [Obnova](obnova.md) vytvoří opravné návrhy z výběru archivních položek nebo ze schválených změn dávky. Znovu vyžaduje doklady a nezávislou kontrolu.
+- [Oblastní vydání](regions.md) vymezí území a textovou či obrazovou vrstvu. Telefon před převzetím ověřuje i soulad s povolenou částí katalogu. Změna verze vyžaduje nové vydání.
+
 ## Co brání plnému vydání
 
-Dosud chybí doložený lezecký obsah a jeho nezávislí správci. V D13 zbývají samostatné balíčky podle území a vrstev, vlastní typy a číselníky, hromadná obnova a přílohy hlášení. Zkoušky na fyzickém telefonu, přístupnost s TalkBack, GPS v terénu, systémový tisk, správa identit a druhého faktoru, bezpečnost provozu, uchování a výmaz záloh zůstávají otevřené. Změny obsahu neinstalují APK. Novou verzi instaluje uživatel. Produkční služba ani vydání v obchodě nebyly zřízeny.
+Dosud chybí doložený lezecký obsah a jeho nezávislí správci. V D13 zbývají zejména místní varianty definic, automatické převody typů, redakční kolekce a přílohy hlášení. Zkoušky na fyzickém telefonu, přístupnost s TalkBack, GPS v terénu, systémový tisk, správa identit a druhého faktoru, bezpečnost provozu, uchování a výmaz záloh zůstávají otevřené. Změny obsahu neinstalují APK. Novou verzi instaluje uživatel. Produkční služba ani vydání v obchodě nebyly zřízeny.

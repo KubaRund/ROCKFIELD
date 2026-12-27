@@ -6,6 +6,7 @@ import {area,records,visible,validate,validId,version,recordChanges} from './cat
 import {exportText,selection} from './review.mjs'
 import {restore,reproof} from './restore.mjs'
 import {changeDefinition,delegateDefinitions,definitionState,availableDefinitions} from './definitions.mjs'
+import {previewConversion,consumeConversion} from './conversion.mjs'
 
 const canEdit=['owner','editor','reviewer']
 const canReview=['owner','reviewer','publisher']
@@ -29,6 +30,10 @@ export function administration(db,who,method,path,b,test) {
     return restore(db,who,map,inScope,b,path==='/restore/preview')
   }
   if(path==='/definitions'&&post)return changeDefinition(db,who,map,b)
+  if(path==='/definitions/preview'&&post){
+    requireRole(canEdit)
+    return previewConversion(db,who,map,inScope,b)
+  }
   if(path==='/definitions/delegate'&&post)return delegateDefinitions(db,who,map,b)
   if(path==='/definitions/for'&&post){
     const row=map.get(b.itemId)
@@ -124,7 +129,8 @@ export function administration(db,who,method,path,b,test) {
     validate(item,map,test)
     check(inScope(item),403)
     const id=randomUUID()
-    const d={id,item,before:old?.data??null,author:username,reason:b.reason,
+    const conversion=consumeConversion(db,who,old,item,b.conversion)
+    const d={id,item,before:old?.data??null,author:username,reason:b.reason,conversion,
       status:'draft',reviewer:null,comment:''}
     db.run('INSERT INTO drafts VALUES(?,?)',id,JSON.stringify(d))
     audit('draft',item.id,b.reason)

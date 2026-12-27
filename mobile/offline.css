@@ -1,0 +1,7 @@
+.offline {display:grid;gap:14px}
+.offline .card{display:grid;gap:10px;overflow-wrap:anywhere}
+.offline p,.offline h3{margin:0}
+.offline label{display:flex;align-items:center;gap:10px;min-height:44px}
+.offline input[type="checkbox"]{width:24px;height:24px;accent-color:#14604a}
+.offline select{width:auto;margin-left:auto}
+.offline button:disabled{opacity:.55}

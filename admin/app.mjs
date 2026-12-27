@@ -17,6 +17,7 @@ const statuses={submitted:'V kontrole',approved:'Schváleno',draft:'Návrh',retu
 const queue={new:'Nové',assigned:'Převzato',waiting:'Čeká na podklady',forwarded:'Předáno',resolved:'Vyřešeno',rejected:'Zamítnuto'}
 const label={name:'Název',grade:'Stupeň',scale:'Stupnice',length:'Délka (m)',source:'Zdroj',parentId:'Nadřazený objekt',access:'Přístup',orientation:'Orientace',protection:'Jištění',height:'Výška (m)',width:'Šířka (m)',inclination:'Sklon',terrain:'Terén',material:'Hornina',description:'Popis',surface:'Povrch',descent:'Sestup',approach:'Nástup',routeType:'Typ lezení',checkedAt:'Kontrola',changedAt:'Změna zdroje',expiresAt:'Expirace',aliases:'Aliasy',gradeOrder:'Řazení stupňů',restrictions:'Omezení',photos:'Galerie',rights:'Oprávnění',order:'Pořadí',lat:'Šířka WGS 84',lon:'Délka WGS 84'}
 const rights={online:'Zobrazení',offline:'Offline',print:'Tisk',share:'Sdílení'}
+icons.push('☷')
 label.attributes='Další údaje'
 let me,api,state,page='home',area='',q='',record,dirty=false,notifyTimer,busy=false
 let pending,photo=0,line=0,undo=[],zoom=false,locked=false,selectedDraft='',caseId='',status=''
@@ -49,6 +50,7 @@ function go(p,i){
  if(!permit())return
  if(i||dirty)replace(i||item(record?.id)||scoped()[0])
  dirty=false;pending=null;page=p;status=''
+ if(p==='collections')return reload()
  if(p==='offline'&&can('packages'))return loadDistribution()
  render()
  window.scrollTo(0,0)
@@ -89,6 +91,7 @@ function login(){
 }
 async function reload(){
  const next=await api('/state')
+ if(page==='collections'&&own()&&next.restricted)next.editorial=await api('/collections')
  state=next;if(area&&!item(area))area=""
  if(!dirty)replace(item(record?.id)||scoped()[0])
  if(page==='offline'&&can('packages'))return loadDistribution()
@@ -111,6 +114,9 @@ function render(){
  callbacks=[]
  const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
  views.definitions=definitionsPage
+ if(own()&&restricted())pages.collections='Kolekce'
+ else delete pages.collections
+ views.collections=collectionPage
  const content=views[page]()
  shell.innerHTML=`<nav aria-label="Správa">${brand}
  ${Object.keys(pages).map((p,n)=>allowed(p)?btn('<span aria-hidden="true">'+icons[n]+'</span>'+pages[p],()=>go(p),page===p?'on':''):'').join('')}
@@ -831,6 +837,91 @@ function audit(){
  <label>Činnost<select name="kind">${opt({'':'Všechny činnosti',...select},auditAction)}</select></label>
  <button class="primary">Filtrovat</button>${btn('Vyčistit',()=>{auditQuery=auditAction='';render()})}</form>`
  return panel('Protokol vydání a přístupů',controls+empty('Záznamů · '+rows.length)+list(rows.map(a=>row('<code>'+e(a.actor)+' · '+e(a.action)+' · '+e(a.target)+'</code><p>'+e(a.reason)+'</p>',date(a.at)))))
+}
+function collectionPage(){
+ const data=state.editorial
+ if(!data||data.version!==state.version)return note('Katalog se změnil. Obnovte přehled před další úpravou.')
+ const eligible=new Set(data.routeIds)
+ const names={published:'Vydáno',revoked:'Odvoláno',stale:'Starší verze',blocked:'Pozastaveno'}
+ const headings={areaIds:'Oblast',sectorIds:'Sektor',rockIds:'Skála',grades:'Stupeň',routeTypes:'Typ lezení'}
+ const grade=([scale,value])=>value?[scale||'Stupnice neověřena',value].join(' · '):'Bez údaje'
+ const describe=(key,value)=>key==='grades'?grade(value):key==='routeTypes'?value||'Bez údaje':
+   (item(value)?.name||'Nedostupné')+' · '+value
+ const model=entry=>({id:entry?.id||0,revision:entry?.revision||0,reason:'',
+   mode:entry?.selection?.conditions?'conditions':'ids',ids:[...entry?.selection?.ids||[]],
+   conditions:structuredClone(entry?.selection?.conditions||(area?{areaIds:[area]}:{}))})
+ const edit=entry=>{if(permit()){dirty=false;pending=model(entry);render()}}
+ const draft=pending??=model()
+ const change=fn=>{fn();dirty=true;delete draft.preview;render()}
+ const reason=()=>{
+   if(!draft.reason.trim())throw Error('Uveďte důvod změny kolekce.')
+   return draft.reason.trim()
+ }
+ const withdraw=entry=>{
+   const why=reason()
+   if(permit()&&confirm('Odvolat kolekci '+entry.id+'?'))
+     return send('/collections',{action:'revoke',id:entry.id,revision:entry.revision,version:data.version,reason:why})
+ }
+ const summary=panel('Správa kolekcí',empty('Kolekce jsou společné pro celý katalog. Vydání nezmění soukromé předvolby ani seznamy.')+
+   '<label>Důvod změny kolekce<input maxlength="500" value="'+e(draft.reason)+'" '+bind(el=>draft.reason=el.value,'input')+'></label>'+
+   list(data.collections.map(entry=>row('<strong>Kolekce '+entry.id+' · revize '+entry.revision+'</strong><br>'+
+     badge(names[entry.status])+' · katalog v'+entry.version+(entry.ids?' · cest '+entry.ids.length:''),
+     '<div class="tools">'+(data.available?btn('Upravit kolekci',()=>edit(entry)):'')+
+       (entry.status==='revoked'?'':btn('Odvolat kolekci',()=>withdraw(entry),'danger'))+'</div>'))))
+ if(!data.available||!eligible.size)return summary+empty('Žádné schválené cesty k výběru.')
+ const describeRoute=id=>{
+   const r=item(id)
+   return r&&eligible.has(id)?r.name+' · '+item(r.parentId)?.name+' · '+id:'Nedostupné · '+id
+ }
+ const move=(i,step)=>change(()=>draft.ids.splice(i+step,0,...draft.ids.splice(i,1)))
+ const arrow=(i,step)=>'<button type="button" aria-label="Posunout '+e(item(draft.ids[i]).name)+(step<0?' nahoru':' dolů')+
+   '" '+bind(()=>move(i,step))+'>'+(step<0?'↑ Nahoru':'↓ Dolů')+'</button>'
+ const manual=()=>{
+   const available=scoped().filter(r=>eligible.has(r.id)&&!draft.ids.includes(r.id))
+   const choose=available.length?'<label>Cesta do kolekce<select id="collection-route">'+
+     opt(Object.fromEntries(available.map(r=>[r.id,describeRoute(r.id)])))+'</select></label>'+
+     btn('Přidat cestu',()=>change(()=>draft.ids.push($('#collection-route').value))):empty('Další cesty ve zvolené oblasti nejsou k dispozici.')
+   return choose+list(draft.ids.map((id,i)=>row((i+1)+'. '+e(describeRoute(id)),
+     '<div class="tools">'+(i?arrow(i,-1):'')+(i+1<draft.ids.length?arrow(i,1):'')+
+       btn('Odebrat',()=>change(()=>draft.ids.splice(i,1)))+'</div>')))
+ }
+ const conditions=()=>empty('V jedné skupině stačí shoda s jednou volbou. Mezi skupinami platí všechny podmínky současně.')+
+   Object.entries(data.options).map(([field,choices])=>'<fieldset><legend>'+headings[field]+'</legend>'+
+     choices.map(value=>{
+       const values=draft.conditions[field]||[]
+       const index=values.findIndex(v=>JSON.stringify(v)===JSON.stringify(value))
+       return '<label><input type="checkbox" '+(index>=0?'checked':'')+' '+bind(()=>change(()=>{
+         if(index>=0)values.splice(index,1)
+         else values.push(value)
+         if(values.length)draft.conditions[field]=values
+         else delete draft.conditions[field]
+       }),'change')+'>'+headings[field]+' · '+e(describe(field,value))+'</label>'
+     }).join('')+'</fieldset>').join('')
+ const request=()=>({id:draft.id,revision:draft.revision,version:data.version,selection:{[draft.mode]:draft[draft.mode]}})
+ const preview=async()=>{
+   draft.preview=await api('/collections',{...request(),action:'preview'})
+   render()
+ }
+ const publish=()=>{
+   const why=reason()
+   if(confirm('Vydat zobrazený výběr cest?'))return send('/collections',{...request(),action:'publish',hash:draft.preview.hash,reason:why})
+ }
+ const d=draft.preview
+ const diff=(title,ids)=>'<p>'+title+' · '+(ids.length?ids.map(id=>e(describeRoute(id))).join(', '):'žádné')+'</p>'
+ const result=d?panel('Změna počtu cest · '+d.previousCount+' → '+d.ids.length,
+   diff('Přidané',d.added)+diff('Odebrané',d.removed)+diff('Jiná pozice',d.moved)+
+   '<div class="preview" role="region" aria-label="Mobilní náhled"><strong>Mobilní náhled</strong>'+
+   note('Přístup a omezení neověřeny')+(d.ids.map(id=>{
+     const r=item(id)
+     return row(e(r.name)+'<br><small>'+e(item(r.parentId).name)+'</small>',badge(grade([r.scale,r.grade])))
+   }).join('')||empty('Žádné cesty neodpovídají výběru.'))+'</div>'+
+   (d.ids.length?btn('Vydat kolekci',publish,'primary'):' ')):empty('Náhled a rozdíly se zobrazí po výběru.')
+ const form=panel(draft.id?'Úprava kolekce '+draft.id:'Nová kolekce','<div class="stack">'+
+   '<label>Způsob výběru<select '+bind(el=>change(()=>draft.mode=el.value),'change')+'>'+
+   opt({ids:'Ručně řazené cesty',conditions:'Podle podmínek'},draft.mode)+'</select></label>'+
+   (draft.mode==='ids'?manual():conditions())+btn('Připravit náhled',preview)+
+   (draft.id?btn('Nová kolekce',()=>edit()):'')+'</div>')
+ return '<div class="stack">'+summary+'<div class="grid">'+form+result+'</div></div>'
 }
 function offline(){
  function regions(d){

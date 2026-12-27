@@ -5,7 +5,7 @@ import {studio} from './studio.mjs'
 import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect,regionalView} from './offline.mjs'
 import {availablePhotos,openTopo} from './topo.mjs'
 import {visibleGuide,isCurrent} from './visibility.mjs'
-import {printPage,getBase} from './transport.mjs'
+import {printPage,getBase,request} from './transport.mjs'
 
 const main=document.querySelector('main'),nav=document.querySelector('nav')
 const brand=document.querySelector('#brand')
@@ -277,6 +277,53 @@ function restrictionOverview(){
   popup('Přehled omezení',warning(),fine('Pouze aktuální výběr cest. Chybějící údaje nepotvrzují volný přístup.'),
     entries.size?[...entries.values()]:fine('Žádné cesty v tomto výběru.'))
 }
+// No editorial membership is stored in the guide, personal filters or diary.
+// Recheck even a tap on an already visible row: revocation need not bump v.
+let refreshCollections
+function showCollections(){
+  const content=box('stack')
+  const version=guide.version
+  let generation=0
+  const active=()=>modal.open&&content.isConnected&&guide.online&&!guide.withdrawn&&guide.version===version
+  async function load(tap){
+    if(!active())return
+    const serial=++generation
+    content.replaceChildren(fine('Ověřuji vydání…'))
+    try{
+      const response=await request('/collections')
+      if(serial!==generation||!active())return
+      if(response.version!==version||!Array.isArray(response.collections))
+        throw Error('Aktualizujte katalog.')
+      const routes=new Map(guide.items.filter(x=>x.kind==='route'&&!x.stale&&
+        x.rights?.online&&Date.parse(x.expiresAt)>Date.now()).map(x=>[x.id,x]))
+      const entries=response.collections.filter(c=>
+        Number.isSafeInteger(c?.id)&&c.id>0&&Number.isSafeInteger(c.revision)&&c.revision>0&&
+        Array.isArray(c.ids)&&c.ids.length&&new Set(c.ids).size===c.ids.length&&c.ids.every(id=>routes.has(id)))
+      if(tap&&entries.some(c=>c.id===tap.id&&c.revision===tap.revision&&c.ids.includes(tap.route))){
+        openRoute(tap.route)
+        return
+      }
+      const cards=entries.map(c=>card(title('Kolekce '+c.id),fine('Revize '+c.revision+' · cest '+c.ids.length),
+        c.ids.map(id=>{
+          const route=routes.get(id)
+          return btn([grade(route),box('',route.name,fine(find(route.parentId).name))],
+            ()=>load({id:c.id,revision:c.revision,route:id}),'line')
+        })))
+      content.replaceChildren(...(cards.length?[warning(),...cards]:[fine('Žádné vydané kolekce.')]))
+      if(tap)content.prepend(fine('Kolekce se změnila. Vyberte cestu znovu.'))
+    }catch{
+      if(serial===generation&&active())content.replaceChildren(fine('Kolekce nelze ověřit. Zkontrolujte spojení a aktualizujte katalog.'))
+    }
+  }
+  const refresh=()=>load()
+  popup('Redakční kolekce',fine('Pouze online · pořadí podle redakce'),btn('Obnovit kolekce',refresh),content)
+  refreshCollections=refresh
+  modal.addEventListener('close',()=>{
+    content.replaceChildren()
+    if(refreshCollections===refresh)refreshCollections=null
+  },{once:true})
+  return refresh()
+}
 function list(inMap=false){
   const results=filtered()
   const rocks=byKind('rock').filter(k=>results.some(r=>r.parentId===k.id))
@@ -285,7 +332,8 @@ function list(inMap=false){
       filters.scope=a.id===filters.scope?null:a.id;delete filters.rocks;render()
     },a.id===filters.scope?'primary':''))),
     group(['Seznam','Fotografie','Porovnat'],mode,i=>{mode=i;render()}),chips(),
-    btn([icon('warn'),'Přehled omezení'],restrictionOverview,'chip'),
+    box('rf-action-row',btn([icon('warn'),'Přehled omezení'],restrictionOverview,'chip'),
+      guide.online&&!guide.withdrawn&&btn('Redakční kolekce',showCollections,'chip')),
     mode===2&&compare(),row(fine('CESTY · '+results.length),btn(choosing?'Dokončit výběr':'Vybrat ✓',()=>{choosing=!choosing;render()})),
     selected.length>0&&card(row('Výběr · '+selected.length,btn('Zrušit',()=>{selected=[];render()})),
       box('chips',selected.map(id=>btn((find(id)?.name||'Nedostupné')+' ×',()=>{selected=selected.filter(x=>x!==id);render()}))),
@@ -476,6 +524,7 @@ async function sync(){
     const next=await refreshGuide()
     if(next.online)await autoDownload(next)
     updateGuide(loadGuide())
+    if(refreshCollections)await refreshCollections()
   }catch{
     updateGuide(disconnect(),true)
   }finally{updating=false}

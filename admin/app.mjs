@@ -1,5 +1,5 @@
 import {reviewGroups,reviewPayload,reviewPreview,exportable,exportText} from './form.mjs'
-import {definitionRequest} from './form.mjs'
+import {definitionRequest,itemArea,conversionRequest} from './form.mjs'
 import {client,actions,permits,packageRequest,roleChange,reportChange,parseCSV,readCSV,mapHeaders,reviewRows,selectedItems,states,labels} from './api.mjs'
 import {esc as e,changed,validateSubmission,fromHistory,reviewImage,mediaPayload,preflight,locatePoint,editLine,sanitized,rulesSummary,branch,matches,numeric} from './form.mjs'
 
@@ -38,7 +38,7 @@ const can=action=>permits(state,me.role,action)
 const own=()=>me.role==='owner'
 const editor=()=>own()||['editor','reviewer'].includes(me.role)
 const publisher=()=>own()||me.role==='publisher'
-const allowed=p=>own()||(['home','catalog','rules','topo','offline','roles','tasks'].includes(p)||p==='reports'&&me.role==='moderator'||p==='drafts'&&me.role!=='moderator')
+const allowed=p=>own()||p==='definitions'&&state.definitionManager||(['home','catalog','rules','topo','offline','roles','tasks'].includes(p)||p==='reports'&&me.role==='moderator'||p==='drafts'&&me.role!=='moderator')
 const scoped=()=>branch(state.items,area)
 const filtered=()=>scoped().filter(i=>matches(i,q))
 const badge=v=>'<span class="badge">'+e(v)+'</span>'
@@ -212,9 +212,18 @@ function field(obj,key,title=label[key],type='text'){
    else if(type==='number')next=Number(next)
    else if(time)next=new Date(next+'Z').toISOString()
    else if(Array.isArray(val)||['aliases','gradeOrder'].includes(key))next=next.split(',').map(s=>s.trim()).filter(Boolean)
+   if(key==='parentId'&&obj===record&&state.definitions?.some(d=>d.areaId)){
+     const root=itemArea({...obj,parentId:next},state.items)
+     if(obj.attributes?.some(a=>a.definition.areaId&&a.definition.areaId!==root)){
+       el.value=val||''
+       throw Error('Nejdříve zkontrolujte místní údaje této oblasti.')
+     }
+     obj.parentId=next;dirty=true;render();return
+   }
    obj[key]=next
    dirty=true
    $('#intake')?.replaceChildren()
+   $('#conversion')?.replaceChildren()
  }
  const binding=bind(updater,'input')
  if(checkbox)return '<label><input type="checkbox" '+binding+(val?' checked':'')+'>'+title+'</label>'
@@ -228,20 +237,49 @@ function licenses(obj){
  field(obj,'proof','Odkaz na doklad práv · interní')+field(obj,'verified','Původ a oprávnění k použití jsem ověřil/a','checkbox')
 }
 const fieldTypes={text:'Text',number:'Číslo s jednotkou',date:'Datum',choice:'Jedna volba',multi:'Více voleb',link:'Odkaz na zdroj',scale:'Stupnice obtížnosti'}
+function fieldDelegation(){
+ if(!own())return ''
+ const active=state.definitionDelegates||[]
+ const employees=state.users.filter(u=>['editor','reviewer'].includes(u.role)&&u.areaId&&
+   (active.some(a=>a.username===u.username)||item(u.areaId)&&(!u.expiresAt||Date.parse(u.expiresAt)>Date.now())))
+ if(!employees.length)return ''
+ const form=(staff,enabled)=>!staff.length?'':`<form class="stack" ${bind(f=>{
+   const data=Object.fromEntries(new FormData(f))
+   const user=staff.find(u=>u.username===data.username)
+   f.reset()
+   return send('/definitions/delegate',{...data,enabled,areaId:user.areaId})
+ },'submit')}>
+ <label>Pracovník a oblast<select name="username">${opt(Object.fromEntries(staff.map(u=>[u.username,u.username+' · '+u.areaId])))}</select></label>
+ ${text('reason','Důvod pověření nebo odebrání')}
+ ${text('password','Heslo vlastníka','password','required autocomplete="current-password"')}
+ ${text('otp','Nový jednorázový kód','text','required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"')}
+ <button>${enabled?'Pověřit správou polí':'Odebrat pověření'}</button></form>`
+ return panel('Pověření ke správě místních polí',
+   list(active.map(u=>'<strong>'+e(u.username)+' · '+e(u.areaId)+'</strong>'))+
+   form(employees.filter(u=>!active.some(a=>a.username===u.username)),true)+form(active,false))
+}
 function definitionsPage(){
- const defs=state.definitions||[]
+ if(!own()&&!state.definitionManager)return note('Pověření ke správě místních polí již neplatí.')
+ const defs=(state.definitions||[]).filter(d=>!d.areaId||!area||d.areaId===area)
+ const areas=options(state.items.filter(i=>i.kind==='area'))
+ const scopeName=d=>d.areaId?areas[d.areaId]:'Globální'
  const renderForm=d=>{
    const type=d?.type||'text'
+   const selected=d?d.areaId||'':own()?area:me.areaId
+   const scopes=d?{[selected]:scopeName(d)}:own()?{'':'Globální',...areas}:areas
+   const types=d?{[type]:fieldTypes[type]}:own()?fieldTypes:Object.fromEntries(Object.entries(fieldTypes).filter(([k])=>k!=='scale'))
    const units=['m','cm','km','min','h','°','%','ks']
    const update=el=>{
      const f=el.form
      for(const label of f.querySelectorAll('[data-types]'))label.hidden=!label.dataset.types.split(' ').includes(el.value)
-     if(el.value==='scale'){f.elements.kind.value='route';f.elements.filter.checked=false}
+     if(el.value==='scale'){f.elements.kind.value='route';f.elements.filter.checked=false;f.elements.areaId.value=''}
+     f.elements.areaId.disabled=el.value==='scale'
    }
    return `<form class="stack" ${bind(()=>dirty=true,'input')} ${bind(f=>send('/definitions',definitionRequest(f,d)),'submit')}>
      ${text('id','ID definice','text','required maxlength="40" pattern="[A-Za-z][A-Za-z0-9_\\-]{0,39}" value="'+e(d?.id)+'" '+(d?'readonly':''))}
      ${text('label','Popisek pole','text','required maxlength="80" value="'+e(d?.label)+'"')}
-     <label>Typ údaje<select name="type" ${bind(update,'change')}>${opt(d?{[type]:fieldTypes[type]}:fieldTypes,type)}</select></label>
+     <label>Platnost pole<select name="areaId" ${type==='scale'?'disabled':''}>${opt(scopes,selected)}</select></label>
+     <label>Typ údaje<select name="type" ${bind(update,'change')}>${opt(types,type)}</select></label>
      <label data-types="text number date choice multi link" ${type==='scale'?'hidden':''}>Úroveň<select name="kind">${opt(d?{[d.kind]:kinds[d.kind]}:kinds,d?.kind)}</select></label>
      <label data-types="number" ${type==='number'?'':'hidden'}>Jednotka<select name="unit">${opt(Object.fromEntries(units.map(u=>[u,u])),d?.unit)}</select></label>
      <label data-types="choice multi scale" ${d?.choices?'':'hidden'}>Hodnoty po řádcích<textarea name="choices" rows="6">${e(d?.choices?.join('\n'))}</textarea></label>
@@ -263,14 +301,15 @@ function definitionsPage(){
    const reason=prompt('Trvale vyřadit ID '+d.id+'? Uveďte důvod.')
    if(reason?.trim())return send('/definitions',{retire:true,id:d.id,revision:d.revision,reason})
  }
- return '<style>label[data-types][hidden]{display:none}</style><div class="cols">'+panel('Globální pole a stupnice',
+ return '<style>label[data-types][hidden]{display:none}</style><div class="cols">'+panel('Pole a stupnice',
    note('Změny zde nic nezveřejní. Používané definice jsou uzamčené. Pro jiný typ založte nové ID.')+
-   list(defs.map(d=>row('<strong>'+e(d.label)+'</strong><br>'+e(d.id)+' · v'+d.revision+' · '+kinds[d.kind]+' · '+fieldTypes[d.type],
-     btn('Upravit',()=>edit(d))+btn('Vyřadit',()=>retire(d),'danger')))))+
-   '<div id="definition-form">'+panel('Nová definice',renderForm())+'</div></div>'
+   list(defs.map(d=>row('<strong>'+e(d.label)+'</strong><br>'+e(d.id)+' · v'+d.revision+' · '+kinds[d.kind]+' · '+fieldTypes[d.type]+'<br>'+e(scopeName(d)),
+     own()||d.areaId?btn('Upravit',()=>edit(d))+btn('Vyřadit',()=>retire(d),'danger'):badge('Jen ke čtení')))))+
+   '<div id="definition-form">'+panel('Nová definice',renderForm())+'</div></div>'+fieldDelegation()
 }
 function additionalFields(i){
- const defs=(state.definitions||[]).filter(d=>d.kind===i.kind)
+ const root=itemArea(i,state.items)
+ const defs=(state.definitions||[]).filter(d=>d.kind===i.kind&&(!d.areaId||d.areaId===root))
  const scales=defs.filter(d=>d.type==='scale')
  const scale=scales.find(d=>d.id===i.scale)
  const apply=d=>{
@@ -278,8 +317,9 @@ function additionalFields(i){
    i.scale=d.id;i.gradeOrder=[...d.choices];dirty=true;render()
  }
  const options=defs.filter(d=>d.type!=='scale'&&!i.attributes?.some(a=>a.definition.id===d.id))
+ const blank=d=>({definition:d,value:d.type==='multi'?[]:null,source:'',checkedAt:null,verified:false})
  const add=d=>{
-   (i.attributes??=[]).push({definition:d,value:d.type==='multi'?[]:null,source:'',checkedAt:null,verified:false})
+   (i.attributes??=[]).push(blank(d))
    dirty=true;render()
  }
  const remove=a=>{
@@ -290,16 +330,27 @@ function additionalFields(i){
  }
  const controls=(i.attributes||[]).map(a=>{
    const d=a.definition
+   const targets=options.filter(x=>!item(i.id)?.attributes?.some(old=>old.definition.id===x.id))
+   const convert=targets.length&&editor()&&item(i.id)?.attributes?.some(old=>old.definition.id===d.id)?
+     '<label>Nové ID pro '+e(d.label)+'<select id="target-'+e(d.id)+'">'+opt({'':'Vyberte…',
+       ...Object.fromEntries(targets.map(x=>[x.id,x.id+' · '+x.label+' · '+fieldTypes[x.type]]))})+'</select></label>'+
+     btn('Převést údaj',()=>{
+       const target=targets.find(x=>x.id===$('#target-'+d.id).value)
+       if(!target)throw Error('Vyberte novou definici stejné úrovně.')
+       if(dirty)throw Error('Převod začněte samostatně z vydané verze.')
+       i.attributes=i.attributes.map(x=>x===a?blank(target):x)
+       i.checkedAt=null;i.proof='';i.verified=false;dirty=true;render()
+     }):''
    const title=e(d.label)+(d.unit?' ('+e(d.unit)+')':'')
    const value=d.type==='multi'?'<fieldset><legend>'+title+'</legend>'+d.choices.map(v=>
      '<label><input type="checkbox" '+(a.value.includes(v)?'checked':'')+' '+bind(el=>{
        a.value=el.checked?[...a.value,v]:a.value.filter(x=>x!==v)
-       dirty=true;$('#intake')?.replaceChildren()
+       dirty=true;$('#intake')?.replaceChildren();$('#conversion')?.replaceChildren()
      },'change')+'>'+e(v)+'</label>').join('')+'</fieldset>':
      field(a,'value',title,d.type==='choice'?{'':'Bez údaje',...Object.fromEntries(d.choices.map(v=>[v,v]))}:d.type==='link'?'url':d.type)
    return '<div class="soft stack">'+value+field(a,'source','Citace údaje · shodná s položkou')+
      field(a,'checkedAt','Datum kontroly údaje','datetime-local')+field(a,'verified','Hodnota ověřena','checkbox')+
-     btn('Odebrat údaj',()=>remove(a),'danger')+'</div>'
+     btn('Odebrat údaj',()=>remove(a),'danger')+convert+'</div>'
  }).join('')
  return (scales.length?'<h3>Stupnice z číselníku</h3>'+scales.map(d=>row(e(d.source),
    btn('Použít · '+e(d.label),()=>apply(d)))).join('')+(scale?field(i,'grade','Vybrat přesný stupeň',
@@ -359,6 +410,26 @@ function archivedDraft(archived,source=archived){
    .map(key=>[key,archived[key]===null?null:undefined]))
  return {...order,...draft}
 }
+async function showConversion(i,request){
+ const {stamp,before,after,losses}=await api('/definitions/preview',request)
+ const describe=a=>'<strong>'+e(a.definition.label)+' · '+e(a.definition.id)+'</strong><br>'+
+   fieldTypes[a.definition.type]+' · '+e(JSON.stringify(a.value))+' '+e(a.definition.unit)+
+   '<br><small>'+e(a.source)+' · '+date(a.checkedAt)+'</small>'
+ const submit=f=>{
+   const {reason,resolution,confirmed}=Object.fromEntries(new FormData(f))
+   return send('/drafts',{item:i,reason,conversion:{stamp,resolution,confirmed:!!confirmed}},'drafts')
+ }
+ const container=$('#conversion')
+ container.innerHTML=panel('Kontrola převodu',`<form class="stack" ${bind(submit,'submit')}>
+   ${row('Původní údaj',describe(before))}${row('Nový údaj',describe(after))}
+   ${losses.length?list(losses.map(x=>'<p class="warning">'+e(x)+'</p>'))+
+     text('resolution','Jak jste vyřešili ztráty','text','required maxlength="500"'):empty('Zápis a jednotka zůstávají stejné.')}
+   ${text('reason','Důvod převodu','text','required maxlength="500"')}
+   <label><input type="checkbox" name="confirmed" required>Potvrzuji převod podle podkladu</label>
+   <small>Po uložení bude třeba nezávislé schválení nové revize.</small>
+   <button class="primary">Potvrdit a uložit návrh</button></form>`)
+ container.scrollIntoView({block:'center'})
+}
 function catalog(){
  if(page==='topo'&&!can('media'))return panel('Fotky a topo',note('Příjem snímků a top není povolen. Registr schvaluje pouze textová data nebo chybí oprávnění k úpravám.'))
  const active=page==='topo'?filtered().filter(i=>i.kind==='rock'):filtered()
@@ -376,7 +447,14 @@ function catalog(){
    if(i.photos?.length&&!can('media'))throw Error('Chybí oprávnění ke zpracování příloh.')
    validateSubmission(i,state.items,restricted())
  }
- const save=()=>{validate();const reason=prompt('Důvod změny a původ údajů');if(reason?.trim())return send('/drafts',{item:i,reason},'drafts')}
+ const exchanging=previous?.attributes?.some(a=>!i.attributes?.some(b=>b.definition.id===a.definition.id))&&
+   i.attributes?.some(a=>!previous.attributes.some(b=>b.definition.id===a.definition.id))
+ const save=()=>{
+   validate()
+   if(exchanging)return showConversion(i,conversionRequest(previous,i))
+   const reason=prompt('Důvod změny a původ údajů')
+   if(reason?.trim())return send('/drafts',{item:i,reason},'drafts')
+ }
  const archive=()=>{
   const length=branch(state.items,i.id).length
   const reason=prompt('Pozastavit celý podstrom ('+length+' položek)? Uveďte důvod.')
@@ -391,7 +469,8 @@ function catalog(){
  <div class="grid">${['checkedAt','changedAt','expiresAt'].map(k=>field(i,k,label[k],'datetime-local')).join('')}</div>
  ${licenses(i)}
  ${editor()&&restricted()&&i.photos?.length?btn('Zobrazit podklad pro registr',()=>{validate();return showIntake(i)})+'<div id="intake"></div>':''}
- ${editor()?'<div class="tools save">'+btn('Náhled změn',render)+btn('Uložit návrh',save,'primary')+'</div>':empty('Můžete prohlížet, ale nemáte oprávnění k úpravám.')}</div>`
+ ${exchanging?note('Zadejte novou hodnotu podle podkladu a znovu ověřte zdroj, doklad a čas kontroly. Ostatní změny patří do samostatného návrhu.')+'<div id="conversion"></div>':''}
+ ${editor()?'<div class="tools save">'+btn('Náhled změn',render)+btn(exchanging?'Náhled převodu':'Uložit návrh',save,'primary')+'</div>':empty('Můžete prohlížet, ale nemáte oprávnění k úpravám.')}</div>`
  return '<div class="triple">'+left+panel(e(i.name||'Nová položka'),body)+'<div class="stack">'+panel('Před vydáním',preview(i))+
  panel('Rozdíly',differences(previous,i))+ '</div></div>'
 }
@@ -575,6 +654,8 @@ function drafts(){
  <div class="stack"><code>${e(d.id)} · ${e(d.author)} · ${e(statuses[d.status])}</code>
  ${d.restore?badge(d.restore.batchId?'Vrácení dávky '+d.restore.batchId:'Obnova archivu')+renewal:''}
  <p>${e(d.reason)}</p>${d.comment?note(e(d.comment)):''}
+ ${d.conversion?panel('Převod · '+e(d.conversion.from)+' → '+e(d.conversion.to),
+   d.conversion.losses.map(s=>note(e(s))).join('')+'<p>'+e(d.conversion.resolution)+'</p>'):''}
  ${current&&current.revision!==d.item.revision&&d.status!=='published'?note('Mezitím se změnila vydaná verze. Porovnejte změny a připravte nový návrh.'):''}
  ${differences(d.before,d.item,current)}
  ${published?'<p class="soft">'+(d.publishedFields?'Vydáno':'Schváleno')+' · '+e(describe(published))+'</p>':''}

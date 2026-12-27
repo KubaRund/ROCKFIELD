@@ -18,6 +18,7 @@ export function validate(item) {
   if(!/^[A-Za-z0-9_-]+$/.test(item.id)||!item.name?.trim()||!item.source?.trim()) throw Error('Doplňte platné ID, název a původ.')
   if(item.kind!=='area'&&!item.parentId) throw Error('Vyberte nadřazený objekt.')
   if(!item.rights?.online) throw Error('Chybí oprávnění k zobrazení.')
+  if(item.demo!==false||item.verified!==true||!item.proof?.trim()||!Number.isFinite(Date.parse(item.checkedAt)))throw Error('Chybí ověřený původ, doklad nebo datum kontroly.')
   for(const key of numeric) if(item[key]!=null && !Number.isFinite(item[key])) throw Error('Hodnota musí být číslo.')
   if(['length','height','width'].some(k=>item[k]<0)) throw Error('Rozměry nesmí být záporné.')
   if((item.lat==null)!==(item.lon==null)||Math.abs(item.lat)>90||Math.abs(item.lon)>180) throw Error('Doplňte platnou dvojici souřadnic.')
@@ -28,6 +29,10 @@ export function validate(item) {
   for(const photo of item.photos||[]) for(const line of photo.lines||[]) {
     if(!line.routeId||line.points.length<2) throw Error('Linie vyžaduje cestu a alespoň dva body.')
   }
+}
+export function locatePoint({left,top,width,height},{clientX,clientY}) {
+  if(!(width>0&&height>0))throw Error('Snímek není připravený.')
+  return [(clientX-left)/width,(clientY-top)/height]
 }
 export function editLine(line,index,point) {
   if(point && (point.length!==2||point.some(v=>!Number.isFinite(v)||v<0||v>1))) throw Error('Bod mimo snímek.')
@@ -71,7 +76,7 @@ export function readCSV(text,sep) {
 export function compare(rows,items) {
   return rows.map(row=>{
     const before=items.find(i=>i.id===row.id)
-    const item={revision:0, demo:true, parentId:null, rights:{online:true,offline:false,print:false,share:false},...before,...row}
+    const item={revision:0, demo:false, parentId:null, rights:{online:true,offline:false,print:false,share:false},...before,...row}
     let error
     try {
       validate(item)

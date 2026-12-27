@@ -9,6 +9,7 @@ import {personal} from './private.mjs'
 import {security} from './auth.mjs'
 import {purgeExpired} from './report-photo.mjs'
 import {mapService} from './maps.mjs'
+import {localNames} from './names.mjs'
 import {readRegions,manageRegions} from './regions.mjs'
 import {batchConversion} from './batch-conversion.mjs'
 import {readCollections,editCollections} from './collections.mjs'
@@ -20,7 +21,7 @@ const maxBytes=10*1024*1024
 const web={
   mobile:['index.html','app.mjs','guide.mjs','personal.mjs','studio.mjs','ui.mjs','map.mjs',
     'style.css','transport.mjs','offline.mjs','offline.css',
-    'geo.mjs','viewport.mjs','visibility.mjs','topo.mjs','topo.css','relief.mjs'],
+    'geo.mjs','viewport.mjs','visibility.mjs','topo.mjs','topo.css','relief.mjs','names.mjs'],
   admin:['index.html','admin.css','app.mjs','api.mjs','form.mjs']
 }
 async function body(req) {
@@ -54,6 +55,7 @@ function route(db,req,url,b,test,registry,restricted) {
   const {method}=req
   const staff=url.pathname.startsWith('/api/v1/admin/')
   const path=url.pathname.slice(staff?13:7)
+  if(!staff&&path==='/names')return localNames(req,restricted&&db.namesRegistry,url.search)
   if(restricted&&method==='GET'&&!staff&&path==='/collections')return readCollections(db,registry)
   if(method==='GET'&&!staff&&(path==='/packages'||path.startsWith('/packages/'))){
     check(restricted,404)
@@ -106,11 +108,12 @@ function route(db,req,url,b,test,registry,restricted) {
   return personal(db,who,method,path,b)
 }
 export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS,reportRegistry=process.env.RF_REPORT_APPROVALS,
-  mergeRegistry=process.env.RF_MERGE_APPROVALS}={}) {
+  mergeRegistry=process.env.RF_MERGE_APPROVALS,namesRegistry=process.env.RF_NAMES_REGISTRY}={}) {
   const restricted=!Array.isArray(seed)
   if(!restricted)check(process.env.NODE_TEST_CONTEXT && dbPath,403)
   const db=openDB(dbPath)
   db.reportRegistry=reportRegistry
+  db.namesRegistry=namesRegistry
   db.mergeRegistry=mergeRegistry
   const test=Array.isArray(seed)&&seed.length>0
   try {initialize(db,seed)} catch(e){db.close();throw e}

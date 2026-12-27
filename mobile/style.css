@@ -73,6 +73,12 @@ dialog{color:var(--ink);padding:18px;border-radius:22px;max-height:88%;width:min
 dialog::backdrop{background:#071d18a8}
 dialog>*{flex-shrink:0}
 aside{position:fixed;bottom:12%;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:12px 20px;z-index:10;border-radius:17px;width:max-content;max-width:88vw}
+aside[role=status]{pointer-events:none}
+.rf-names[hidden]{display:none}
+.rf-index{overflow-wrap:anywhere;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.rf-index p{margin:0}
+.rf-index small{user-select:text}
+.rf-index-entry{padding:10px 0 0 12px;border-left:2px solid var(--line)}
 .profile,.empty{background:var(--soft);color:var(--ink);border-radius:22px;display:flex;flex-direction:column;padding:23px}
 .profile{align-items:flex-start}
 .empty{margin:20px 0;align-items:center;text-align:center}

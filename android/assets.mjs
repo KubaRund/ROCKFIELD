@@ -3,7 +3,7 @@ import {join} from 'node:path'
 
 const files=['index.html','app.mjs','map.mjs','guide.mjs','personal.mjs','studio.mjs',
   'ui.mjs','style.css','offline.css','offline.mjs','transport.mjs',
-  'geo.mjs','viewport.mjs','visibility.mjs','topo.mjs','topo.css','relief.mjs']
+  'geo.mjs','viewport.mjs','visibility.mjs','topo.mjs','topo.css','relief.mjs','names.mjs']
 export const assetAllowed=name=>files.includes(name)
 export function auditAsset(name,text){
   if(!assetAllowed(name)||/demo["']?\s*:\s*true|data:image\/[\w+.-]+;base64,[A-Za-z0-9+/]{4}|(?:lat|lon)["']?\s*:\s*-?\d|\b(?:seed|fixture)s?\b/i.test(text))

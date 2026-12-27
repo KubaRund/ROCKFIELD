@@ -1,5 +1,6 @@
 import {el,btn,card,title,box,row,fine,label,inp,select,icon,group,modal,catalogPopup as popup,close,toast,read,save,day} from './ui.mjs'
 import {routes,gradeKey,notice} from './guide.mjs'
+import {lookupButton,checkIndex} from './names.mjs'
 import {mapView,openLayer} from './map.mjs'
 import {studio} from './studio.mjs'
 import {loadGuide,refreshGuide,autoDownload,offlineView,openPhotos,disconnect,regionalView} from './offline.mjs'
@@ -488,6 +489,7 @@ function renderPage(){
       configured?'Zkontrolujte připojení a zkuste znovu načíst katalog.':'Zadejte adresu serveru v profilu. Pro otevření průvodce účet nepotřebujete.'
     main.append(pageHeader,
       box('empty',icon(tab===0?'map':'rock'),title(heading),el('p',{},description),
+        configured && lookupButton(),
         configured && btn('Obnovit katalog',refreshNow,'primary'),
           tab===0 && configured && btn('Mapa ČR a terén',()=>openLayer()),
         btn('Nastavit server',personal.profile,configured?'':'primary')),
@@ -506,7 +508,7 @@ function renderPage(){
     return
   }
   main.append(pageHeader)
-  if(tab===1)main.append(list())
+  if(tab===1)main.append(lookupButton(),list())
   if(tab===2){
     const container=box('offline')
     main.append(container)
@@ -563,9 +565,11 @@ async function sync(){
     const next=await refreshGuide()
     if(next.online)await autoDownload(next)
     updateGuide(loadGuide())
+    void checkIndex(next.online&&!next.withdrawn)
     if(refreshCollections)await refreshCollections()
   }catch{
     updateGuide(disconnect(),true)
+    void checkIndex(false)
   }finally{updating=false}
 }
 try{await migratePresets()}catch{toast('Předvolby se nepodařilo převést.')}

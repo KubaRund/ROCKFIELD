@@ -9,6 +9,7 @@ import {purgeExpired} from './report-photo.mjs'
 import {mapService} from './maps.mjs'
 import {readRegions,manageRegions} from './regions.mjs'
 import {readCollections,editCollections} from './collections.mjs'
+import {manageMerges} from './merges.mjs'
 import {authorizePublication,authorizeTransfer,authorizeMedia,redactMedia,capabilities,distribution,managePackages,currentRelease} from './distribution.mjs'
 
 const types={html:'text/html',mjs:'text/javascript',css:'text/css',svg:'image/svg+xml',json:'application/json'}
@@ -68,6 +69,7 @@ function route(db,req,url,b,test,registry,restricted) {
       if(path==='/packages')return managePackages(db,who,method,b,registry)
       if(path==='/packages/regions'&&method==='POST')return manageRegions(db,who,b,registry)
       if(path==='/collections')return editCollections(db,who,method,b,registry)
+      if(path==='/merges')return manageMerges(db,who,method,b,()=>currentRelease(db,registry,new Date().toISOString()))
       if(['/import','/export'].includes(path))authorizeTransfer(db,who,path,b,registry)
       if(path==='/drafts')authorizeMedia(db,who,b.item,registry)
     }
@@ -92,11 +94,13 @@ function route(db,req,url,b,test,registry,restricted) {
   }
   return personal(db,who,method,path,b)
 }
-export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS,reportRegistry=process.env.RF_REPORT_APPROVALS}={}) {
+export function createServer({dbPath,seed,registry=process.env.RF_APPROVALS,reportRegistry=process.env.RF_REPORT_APPROVALS,
+  mergeRegistry=process.env.RF_MERGE_APPROVALS}={}) {
   const restricted=!Array.isArray(seed)
   if(!restricted)check(process.env.NODE_TEST_CONTEXT && dbPath,403)
   const db=openDB(dbPath)
   db.reportRegistry=reportRegistry
+  db.mergeRegistry=mergeRegistry
   const test=Array.isArray(seed)&&seed.length>0
   try {initialize(db,seed)} catch(e){db.close();throw e}
   const failures=new Map()

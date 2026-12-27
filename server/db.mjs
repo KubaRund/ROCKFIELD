@@ -80,6 +80,11 @@ export function openDB(path=defaultPath()) {
     );
     INSERT OR IGNORE INTO distribution VALUES(1,0,0);
     CREATE TABLE IF NOT EXISTS package_holds (start INTEGER PRIMARY KEY,end INTEGER);
+    CREATE TABLE IF NOT EXISTS merge_cases (
+      id TEXT PRIMARY KEY, version INTEGER NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL,
+      revision INTEGER NOT NULL, status TEXT NOT NULL, author TEXT NOT NULL, reviewer TEXT,
+      fingerprint TEXT NOT NULL, grantHash TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS collection_revisions (
       id INTEGER NOT NULL, revision INTEGER NOT NULL, version INTEGER NOT NULL,
       selection TEXT, ids TEXT NOT NULL, approvalHash TEXT, PRIMARY KEY(id,revision)

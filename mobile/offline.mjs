@@ -111,6 +111,7 @@ export function permitted(snapshot,staging=false){
 }
 export async function checkCache(snapshot){
   const copy=permitted(snapshot)
+  if(copy.region&&!copy.expired)await verifyRegion(copy,copy.region,copy.region.integrity)
   for(const item of copy.items){
     if(!Object.hasOwn(copy.packs,item.id))continue
     for(const photo of item.photos){
@@ -205,7 +206,7 @@ export function regionalView(snapshot){
 }
 export async function verifyRegion(snapshot,r,pkg){
   const fail=()=>{throw Error('Výběr nelze ověřit. Aktualizujte katalog a vyberte nové vydání.')}
-  if(snapshot.withdrawn||!r||!pkg?.manifest||!pkg.sync||!Array.isArray(r.areaIds)||
+  if(snapshot.withdrawn||!r||!pkg?.manifest||(!pkg.sync&&!Array.isArray(pkg.order))||!Array.isArray(r.areaIds)||
      !r.areaIds.length||r.version!==snapshot.version||pkg.manifest.targetHash!==r.hash||
      typeof r.withMedia!=='boolean'||typeof r.withTopo!=='boolean'||r.withTopo&&!r.withMedia||
      !/^[a-f0-9-]{36}$/.test(r.id)||!Number.isSafeInteger(r.count)||r.count<=0)fail()
@@ -234,7 +235,8 @@ async function installRegion(descriptor){
   clearRegion(next)
   const selected=items.filter(x=>x.kind==='rock'&&x.photos.length&&!Object.hasOwn(next.packs,x.id))
   const {id,areaIds,version,hash,withMedia,withTopo,count}=descriptor
-  next.region={id,areaIds,version,hash,withMedia,withTopo,count,owned:selected.map(r=>r.id)}
+  const integrity={manifest:pkg.manifest,order:pkg.sync.items.map(x=>[x.id,Object.hasOwn(x,'photos')])}
+  next.region={id,areaIds,version,hash,withMedia,withTopo,count,integrity,owned:selected.map(r=>r.id)}
   next.queue=selected.map(r=>[r.id,r.revision])
   next.paused=false
   await disk(next)

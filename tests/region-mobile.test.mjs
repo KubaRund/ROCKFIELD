@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {verifyRegion,regionalView} from '../mobile/offline.mjs'
+import {verifyRegion,regionalView,checkCache} from '../mobile/offline.mjs'
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
 const until=new Date(Date.now()+3600000).toISOString()
 const verified={source:'test',demo:false,verified:true,checkedAt:'2025-01-01T00:00:00Z',revision:1,expiresAt:until,
@@ -13,7 +13,7 @@ const photo={id:'p',alt:'TEST',author:'TEST',source:'TEST',license:'TEST',bytes:
   verified:true,rights:{online:true,offline:true},lines:[{routeId:'c',verified:true}]}
 const guide={version:2,online:true,packs:{},items:items.map(x=>({...x,photos:x.id==='r'?[photo]:[]}))}
 function edition(rows,media=false,topo=false){
-  const sync={items:rows,version:2,deleted:[]}
+  const sync={version:2,items:rows,deleted:[]}
   const manifest={schema:1,use:'offline',baseVersion:0,generatedAt:new Date().toISOString(),reviewAt:until,
     targetHash:hash({version:2,items:rows.toSorted((a,b)=>a.id<b.id?-1:1)}),syncHash:hash(sync)}
   return [{id:'b50f5837-f567-4938-872c-b5c202f68a00',areaIds:['a'],version:2,withMedia:media,
@@ -38,4 +38,8 @@ test('region is an exact licensed projection, separate from the complete online 
   await assert.rejects(verifyRegion(guide,{...region,version:1},pkg))
   await assert.rejects(verifyRegion(guide,{...region,hash:'invalid'},pkg))
   await assert.rejects(verifyRegion({...guide,withdrawn:true},region,pkg))
+  const cached={...guide,region:{...region,integrity:{manifest:pkg.manifest,
+    order:text.map(row=>[row.id,false])},owned:[]}}
+  await checkCache(cached)
+  await assert.rejects(checkCache({...cached,region:{...cached.region,areaIds:['b']}}))
 })

@@ -184,6 +184,8 @@ test('published region on a phone: opt in, media without lines, offline subset a
   await btn('Najít vydání oblastí').click()
   await btn('Použít pro offline').click()
   await btn('Odebrat stažené přílohy').waitFor()
+  await btn('Vyzkoušet bez sítě').click()
+  await p.getByText(/Místní kontrola/).waitFor()
   await p.context().setOffline(true)
   await p.getByText('Bez spojení',{exact:true}).waitFor()
   await p.getByText(/4 povolených položek/).waitFor()

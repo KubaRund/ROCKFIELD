@@ -121,7 +121,15 @@ export const { readCSV, parseCSV, mapHeaders, reviewRows, selectedItems, selecti
     return { headers, rows }
   }
 
-  function mapHeaders(headers, allowed = fields) {
+  function mapHeaders(headers, allowed = fields, choices) {
+    if (choices !== undefined) {
+      const selected = choices.filter(Boolean)
+      validate(choices.length === headers.length && selected.includes('id') &&
+        choices.every(key => key === '' || (fields.includes(key) && allowed.includes(key))) &&
+        new Set(selected).size === selected.length,
+        'Přiřaďte stabilní ID a každé pole nejvýše jednou.')
+      return [...choices]
+    }
     return headers.map(h => fields.find(k => allowed.includes(k) &&
       [fold(k), fold(labels[k])].includes(fold(h))) ?? '')
   }
@@ -173,10 +181,7 @@ export const { readCSV, parseCSV, mapHeaders, reviewRows, selectedItems, selecti
     validate(rights?.online && Object.keys(permissions).every(k => typeof rights[k] === 'boolean'),
       'Potvrďte oprávnění k použití dat v průvodci.')
     if (settings.strict) validate(Date.parse(expiresAt) > Date.now(), 'Uveďte budoucí expiraci.')
-    const mapped = mapping.filter(Boolean)
-    validate(mapping.length === table.headers.length && mapped.includes('id') &&
-      mapped.every(k => fields.includes(k)) && new Set(mapped).size === mapped.length,
-      'Přiřaďte stabilní ID a každé pole nejvýše jednou.')
+    mapHeaders(table.headers, fields, mapping)
     const catalog = new Map(records.map(item => [item.id, item]))
     const rows = table.rows.map((cells, index) => {
       const row = index + 2

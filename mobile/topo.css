@@ -1,0 +1,117 @@
+dialog.topo-viewer {
+  --touch: max(44px, var(--hit, 48px));
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: 100dvh;
+  max-height: none;
+  color: var(--ink, #163a32);
+  background: var(--bg, #f8f8f1);
+  border: none;
+  border-radius: 0;
+  padding: 0 max(14px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(14px, env(safe-area-inset-left));
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font: 1rem/1.35 "Segoe UI Variable", "Segoe UI", sans-serif;
+}
+.topo-viewer::backdrop { background: #101820; }
+.topo-viewer *, .topo-viewer *::before { box-sizing: border-box; }
+.topo-viewer [hidden] { display: none; }
+.topo-viewer :focus-visible { outline: 3px solid var(--green, #14604a); outline-offset: -3px; }
+.topo-viewer .topo-btn, .topo-viewer .topo-switch, .topo-viewer .topo-summary {
+  align-items: center;
+  cursor: pointer;
+  min-height: var(--touch);
+  color: var(--green, #14604a);
+  font: inherit;
+  font-weight: 650;
+}
+.topo-viewer .topo-btn {
+  display: inline-flex;
+  justify-content: center;
+  padding: .5em .7em;
+  min-width: var(--touch);
+  border-radius: 14px;
+  border: 1px solid var(--line, #c8d6cf);
+  background: var(--card, white);
+  width: auto;
+  height: auto;
+  box-shadow: none;
+}
+.topo-viewer .topo-btn:disabled { opacity: .55; cursor: default; }
+.topo-header, .topo-bar, .topo-thumbs { display: flex; align-items: center; gap: 8px; }
+.topo-header {
+  position: sticky;
+  top: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 0 10px;
+  z-index: 1;
+  background: inherit;
+  justify-content: space-between;
+}
+.topo-viewer .topo-label { display: block; font-size: .79em; font-weight: 700; color: var(--dim, #51695e); }
+.topo-name { display: block; font: bold 1.35em/1.2 Georgia, serif; }
+.topo-header .topo-btn { background: var(--green, #14604a); color: var(--light, white); border-radius: 2em; }
+.topo-stage {
+  display: grid;
+  place-items: center;
+  position: relative;
+  height: clamp(200px, 42vh, 590px);
+  height: clamp(200px, 42dvh, 590px);
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--mint, #e1eee4);
+  touch-action: none;
+  user-select: none;
+}
+.topo-frame { position: absolute; }
+.topo-viewer .topo-img, .topo-viewer .topo-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  pointer-events: none;
+}
+.topo-lines g { cursor: pointer; pointer-events: stroke; }
+.topo-lines g[aria-pressed=true] { filter: drop-shadow(0 1px 3px #000b); }
+.topo-lines g[aria-pressed=true] circle { stroke-width: 4; }
+.topo-bar { margin: 9px 0; justify-content: center; flex-wrap: wrap; }
+.topo-viewer .topo-range {
+  flex: 1;
+  min-width: 64px;
+  height: var(--touch);
+  accent-color: var(--green, #14604a);
+  padding: 0;
+  margin: 0;
+}
+.topo-viewer .topo-switch { display: inline-flex; gap: 8px; }
+.topo-viewer .topo-toggle { width: 20px; height: 20px; margin: 0; accent-color: var(--green, #14604a); }
+.topo-viewer .topo-legend { display: grid; gap: 6px; }
+.topo-legend .topo-btn { justify-content: flex-start; text-align: left; color: inherit; gap: 10px; }
+.topo-legend .topo-btn[aria-pressed=true] {
+  border-color: var(--green, #14604a);
+  background: var(--mint, #e1eee4);
+  box-shadow: inset 0 0 0 1px var(--green, #14604a);
+}
+.topo-legend .topo-btn[aria-pressed=true]::after { content: '✓'; margin-left: auto; }
+.topo-legend svg { background: #fff; padding: 0 3px; border-radius: 5px; flex-shrink: 0; }
+.topo-thumbs { margin: 10px 0; padding: 3px; overflow-x: auto; }
+.topo-thumbs .topo-btn { padding: 3px; border-radius: 11px; flex-shrink: 0; }
+.topo-thumbs .topo-btn[aria-pressed=true] { outline: 2px solid var(--green, #14604a); }
+.topo-viewer .topo-preview { width: 66px; height: 46px; border-radius: 8px; object-fit: cover; }
+.topo-source { border-top: 1px solid var(--line, #c8d6cf); padding-bottom: 12px; }
+.topo-source .topo-summary { padding: .8em 0; }
+.topo-credit { margin: 0; white-space: pre-line; font-size: .93em; }
+.topo-notice { margin: 0; text-align: center; max-width: 36ch; justify-self: center; }
+@media (orientation: landscape) and (max-height: 540px) {
+  .topo-stage { height: 68vh; }
+  .topo-header { position: static; }
+}
+@media print {
+  dialog.topo-viewer, .topo-viewer::backdrop { display: none !important; }
+}

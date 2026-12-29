@@ -1,752 +1,1569 @@
-import {kinds,parents,fields,compose,changes,validate,tree,findItems,fold,descendants,roles,actions,canRestore,allowed,scope,importBody,reviewable,reviewGroups,createApi,mountImport} from './api.mjs'
+import {reviewGroups,reviewPayload,reviewPreview,exportable,exportText} from './form.mjs'
+import {definitionRequest,itemArea,conversionRequest} from './form.mjs'
+import {client,actions,permits,packageRequest,roleChange,reportChange,parseCSV,readCSV,mapHeaders,reviewRows,selectedItems,states,labels} from './api.mjs'
+import {esc as e,changed,validateSubmission,fromHistory,reviewImage,mediaPayload,preflight,locatePoint,editLine,sanitized,rulesSummary,branch,matches,numeric} from './form.mjs'
 
-import {mountRules,rulesSummary,mountTopo} from './form.mjs'
-
-// User content is always a text node, never markup.
-export function el(tag,props={},...children) {
-  const node=document.createElement(tag)
-  for(const [key,value] of Object.entries(props)) {
-    if(value==null) continue
-    if(key.startsWith('aria-')) node.setAttribute(key,value)
-    else node[key]=value
+const $=q=>document.querySelector(q)
+const shell=$('#shell')
+const brand='<div class="brand"><svg width="37" height="27" viewBox="0 0 42 27" aria-hidden="true"><path fill="currentColor" d="M1 25 12 6 18 4 14 14 24 1 32 9 23 25H16L22 12 9 25ZM27 25 34 12 41 25Z"/></svg>ROCKFIELD</div>'
+// Rendering only uses trusted templates and escaped user content.
+const pages={home:'Přehled',catalog:'Katalog',rules:'Omezení',reports:'Moderace',topo:'Fotky a topo',import:'Import',drafts:'Návrhy a vydání',offline:'Offline balíčky',roles:'Role a přístup',audit:'Historie změn',export:'Export'}
+pages.tasks='Úkoly'
+pages.definitions='Číselníky'
+const icons=['▤','⌘','△','◫','▧','↓','✓','▦','◎','↺','⇩','◷','≡']
+const kinds={area:'Oblast',sector:'Sektor',rock:'Skála',route:'Cesta'}
+const roles={owner:'Vlastník',editor:'Editor',reviewer:'Kontrolor',publisher:'Vydavatel',moderator:'Moderátor',disabled:'Pozastaveno'}
+const statuses={submitted:'V kontrole',approved:'Schváleno',draft:'Návrh',returned:'Vráceno',published:'Vydáno'}
+const queue={new:'Nové',assigned:'Převzato',waiting:'Čeká na podklady',forwarded:'Předáno',resolved:'Vyřešeno',rejected:'Zamítnuto'}
+const label={name:'Název',grade:'Stupeň',scale:'Stupnice',length:'Délka (m)',source:'Zdroj',parentId:'Nadřazený objekt',access:'Přístup',orientation:'Orientace',protection:'Jištění',height:'Výška (m)',width:'Šířka (m)',inclination:'Sklon',terrain:'Terén',material:'Hornina',description:'Popis',surface:'Povrch',descent:'Sestup',approach:'Nástup',routeType:'Typ lezení',checkedAt:'Kontrola',changedAt:'Změna zdroje',expiresAt:'Expirace',aliases:'Aliasy',gradeOrder:'Řazení stupňů',restrictions:'Omezení',photos:'Galerie',rights:'Oprávnění',order:'Pořadí',lat:'Šířka WGS 84',lon:'Délka WGS 84'}
+const rights={online:'Zobrazení',offline:'Offline',print:'Tisk',share:'Sdílení'}
+icons.push('☷')
+icons.push('⇄')
+label.attributes='Další údaje'
+let me,api,state,page='home',area='',q='',record,dirty=false,notifyTimer,busy=false
+let pending,photo=0,line=0,undo=[],zoom=false,locked=false,selectedDraft='',caseId='',status=''
+let callbacks=[]
+let distribution=null,auditQuery='',auditAction='',sessionEnd
+const bind=(fn,event='click')=>'data-'+event+'="'+(callbacks.push(fn)-1)+'"'
+const btn=(text,fn,cls='')=>`<button type="button" class="${cls}" ${bind(fn)}>${text}</button>`
+const panel=(title,body)=>`<section class="panel">${title?'<h2>'+title+'</h2>':''}${body}</section>`
+const note=t=>'<p class="warning">△ '+t+'</p>'
+const empty=t=>'<p class="muted">'+t+'</p>'
+const list=rows=>'<div class="list">'+(rows.join('')||empty('Žádné položky ve výběru.'))+'</div>'
+const row=(a,b)=>'<div class="row"><div>'+a+'</div><div>'+b+'</div></div>'
+const opt=(values,current)=>Object.entries(values).map(([v,t])=>`<option value="${e(v)}"${v===current?' selected':''}>${e(t)}</option>`).join('')
+const options=(items)=>Object.fromEntries(items.map(i=>[i.id,i.name+' · '+i.id]))
+const text=(name,title,type='text',extra='required')=>`<label>${title}<input name="${name}" type="${type}" ${extra}></label>`
+const item=id=>state.items.find(i=>i.id===id)
+const restricted=()=>state.restricted!==false
+const can=action=>permits(state,me.role,action)
+const own=()=>me.role==='owner'
+const editor=()=>own()||['editor','reviewer'].includes(me.role)
+const publisher=()=>own()||me.role==='publisher'
+const allowed=p=>own()||p==='definitions'&&state.definitionManager||(['home','catalog','rules','topo','offline','roles','tasks'].includes(p)||p==='reports'&&me.role==='moderator'||p==='drafts'&&me.role!=='moderator')
+const scoped=()=>branch(state.items,area)
+const filtered=()=>scoped().filter(i=>matches(i,q))
+const badge=v=>'<span class="badge">'+e(v)+'</span>'
+const date=v=>v?new Date(v).toLocaleString('cs-CZ'):'Bez údaje'
+const replace=i=>{record=structuredClone(i);photo=line=0;undo=[];zoom=locked=false}
+const permit=()=>!dirty||confirm('Zahodit rozpracované změny? Zrušením se vrátíte k úpravám.')
+let focusAfter,correction,focusHeading=false
+function focusControl(el){
+ if(!el)return
+ if(shell.inert){focusAfter=el;return}
+ for(let parent=el.parentElement;parent;parent=parent.parentElement)if(parent.localName==='details')parent.open=true
+ el.focus({preventScroll:true})
+ el.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+// Capture the current control before replacing the shell. Complete only after
+// the view has rendered and wait for async actions to release the inert shell.
+function prepareViewFocus(){
+ clearNotice()
+ const navigate=focusHeading||$('#admin-heading')?.dataset.view!==page||shell.inert
+ const active=document.activeElement
+ const restore=!navigate&&shell.contains(active)&&active.matches(':focus-visible')
+ const index=restore?[...shell.querySelectorAll(active.localName)].indexOf(active):-1
+ return ()=>{
+   const heading=$('main h1')||$('main')
+   if(!heading)return
+   heading.id='admin-heading'
+   heading.tabIndex=-1
+   heading.dataset.view=page
+   $('#skip').hidden=false
+   const current=$('nav button.on')
+   if(current){
+     current.setAttribute('aria-current','page')
+     const nav=current.closest('nav')
+     const rect=current.getBoundingClientRect(),bounds=nav.getBoundingClientRect()
+     if(rect.right>bounds.right)nav.scrollLeft+=rect.right-bounds.right+10
+     if(rect.bottom>bounds.bottom)nav.scrollTop+=rect.bottom-bounds.bottom+10
+   }
+   document.title=(heading.localName==='h1'?heading.textContent+' · ':'')+'Správa ROCKFIELD'
+   focusHeading=false
+   if(navigate)focusControl(heading)
+   else if(restore){
+     const next=shell.querySelectorAll(active.localName)[index]
+     focusControl(next&&next.type===active.type&&next.name===active.name&&
+       (active.localName!=='button'||next.textContent===active.textContent)?next:heading)
+   }
+ }
+}
+function clearNotice(){
+ clearTimeout(notifyTimer)
+ if(correction?.getAttribute('aria-describedby')==='notice-message'){
+   correction.removeAttribute('aria-describedby')
+   correction.removeAttribute('aria-invalid')
+ }
+ correction=null
+ $('#notice').hidden=true
+ $('#notice-message').textContent=''
+}
+function returnToField(){
+ const target=correction?.isConnected?correction:$('#admin-heading')||$('.login input')
+ focusControl(target)
+}
+$('#skip').onclick=event=>{event.preventDefault();focusControl($('#admin-heading'))}
+$('#notice-return').onclick=returnToField
+$('#notice').onkeydown=event=>{
+ if(event.key==='Escape'){event.preventDefault();returnToField()}
+}
+const invalidFields='input:invalid,textarea:invalid,select:invalid'
+shell.addEventListener('invalid',event=>{
+ event.preventDefault()
+ const field=event.target
+ if(field.form&&field.form.querySelector(invalidFields)!==field)return
+ const label=field.labels?.[0]?.innerText.trim()||field.getAttribute('aria-label')||'povinný údaj'
+ notify((field.validity.valueMissing?'Doplňte pole „':'Zkontrolujte pole „')+label+'“.',true,field)
+},true)
+shell.addEventListener('input',()=>{if(correction)clearNotice()},true)
+shell.addEventListener('focusin',event=>{
+ if(event.target.matches(':focus-visible'))event.target.scrollIntoView({block:'nearest',inline:'nearest'})
+})
+function go(p,i){
+ if(!permit())return
+ focusHeading=true
+ if(i||dirty)replace(i||item(record?.id)||scoped()[0])
+ dirty=false;pending=null;page=p;status=''
+ if(p==='collections')return reload()
+ if(p==='merges')return reload()
+ if(p==='offline'&&can('packages'))return loadDistribution()
+ render()
+}
+function notify(msg,error=false,control){
+ clearNotice()
+ const el=$('#notice')
+ el.className=error?'error':''
+ el.setAttribute('role',error?'alert':'status')
+ $('#notice-message').textContent=msg
+ $('#notice-return').hidden=!error
+ el.hidden=false
+ if(!error){notifyTimer=setTimeout(clearNotice,6500);return}
+ correction=control?.isConnected?control:$('.login input')||$('#admin-heading')
+ if(correction?.matches(invalidFields)){
+   correction.setAttribute('aria-invalid','true')
+   correction.setAttribute('aria-describedby','notice-message')
+ }
+ focusControl(el)
+}
+function login(){
+ clearNotice()
+ document.title='Správa průvodce · ROCKFIELD'
+ $('#skip').hidden=true
+ focusAfter=null
+ clearTimeout(sessionEnd)
+ distribution=null;auditQuery=auditAction=''
+ me=api=state=record=pending=null
+ callbacks=[];page='home';q=area=selectedDraft=caseId=status='';dirty=false;undo=[]
+ shell.innerHTML=`<section class="panel login"><div class="hero">${brand}</div><form class="stack" ${bind(async f=>{
+  const data=Object.fromEntries(new FormData(f))
+  f.reset()
+  me=await client()('/login',data)
+  const request=client(me.token)
+  delete me.token
+  const expires=Date.now()+8*3600_000
+  api=async(...args)=>{
+   const result=await request(...args)
+   clearTimeout(sessionEnd)
+   sessionEnd=setTimeout(()=>{login();notify('Platnost relace skončila. Přihlaste se znovu.',true)},
+     Math.min(15*60000,expires-Date.now(),me.expiresAt?Date.parse(me.expiresAt)-Date.now():Infinity))
+   return result
   }
-  node.append(...children.flat(Infinity).filter(v=>v!=null && v!==false))
-  return node
+  await reload()
+ },'submit')}>
+ <div class="cap">Redakce průvodce</div>
+ <h1>Správa průvodce</h1>
+ ${text('username','Jméno správce','text','required autocomplete="username"')}
+ ${text('password','Heslo','password','required autocomplete="current-password"')}
+ ${text('otp','Jednorázový kód','text','required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"')}
+ <button class="primary">Přihlásit se →</button>
+ <small>Použijte aktuální kód z ověřovací aplikace nebo místní konzole správce.</small></form></section>`
 }
-export const div=(className,...children)=>el('div',{className},children)
-export const row=(...children)=>div('row',children)
-export const card=(...children)=>el('section',{className:'card'},children)
-export const h=(title)=>el('h2',{},title)
-export const bold=(s)=>el('strong',{},s)
-export const muted=(s)=>el('p',{className:'muted'},s)
-export const badge=(s,type='')=>el('span',{className:'badge '+type},s)
-export const warn=(...s)=>div('warning',s)
-export function label(title,input) {
-  input.setAttribute('aria-label',title)
-  return el('label',{},title,input)
+async function showSecurity(){
+ if(!permit())return
+ const status=await api('/security')
+ page='security';dirty=false;pending=null
+ replace(item(record?.id)||scoped()[0])
+ state.security=status
+ render()
+ requestAnimationFrame(()=>$('#security-heading')?.focus())
 }
-export const text=(value='',props={})=>el('input',{type:'text',value:value??'',...props})
-export const checkbox=(title,checked=false)=>el('label',{className:'check'},el('input',{type:'checkbox',checked}),title)
-export const button=(title,onclick,className='secondary')=>el('button',{type:'button',className,onclick},title)
-export function select(pairs,value,props={}) {
-  const node=el('select',props,pairs.map(([k,v])=>el('option',{value:k},v)))
-  if(value!=null) node.value=value
-  return node
+function securityPage(){
+ const info=state.security
+ if(!info)return panel('Zabezpečení',btn('Načíst stav',showSecurity))
+ const perform=async(change)=>{
+   const f=$('#security-form')
+   const data=Object.fromEntries(new FormData(f))
+   f.reset()
+   if(!data.password||!/^\d{6}$/.test(data.otp))throw Error('Zadejte dosavadní heslo a šestimístný kód.')
+   const b={password:data.password,otp:data.otp}
+   if(change){
+     if(data.newPassword.length<12||data.newPassword!==data.repeat)throw Error('Nové heslo musí mít nejméně 12 znaků a oba zápisy se musí shodovat.')
+     await api('/security/password',{...b,newPassword:data.newPassword})
+     login();notify('Heslo změněno. Přihlaste se novým heslem a dalším kódem.')
+   }else{
+     await api('/security/revoke',b)
+     await showSecurity()
+     notify('Ostatní relace byly ukončeny.')
+   }
+ }
+ return panel('Přihlášení správce',`<div class="stack">
+   <strong id="security-heading" tabindex="-1">Aktivní relace · ${e(info.sessions)}</strong>
+   ${row('Nejzazší konec relace',date(info.expiresAt))}
+   <p>${info.factor==='totp'?'Ověřovací aplikace · na každou akci použijte další kód.':'Kód z místní konzole. Ověřovací aplikaci lze zapnout v soukromé konzoli příkazem node server/manage.mjs enroll a jménem správce.'}</p>
+   <form id="security-form" class="stack" ${bind(()=>{},'submit')}>
+     ${text('password','Dosavadní heslo','password','required autocomplete="current-password"')}
+     ${text('otp','Nový ověřovací kód','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6"')}
+     ${btn('Ukončit ostatní relace',()=>perform(false))}
+     <h3>Změna hesla</h3><small>12 až 128 znaků. Skončí všechna přihlášení včetně tohoto.</small>
+     ${text('newPassword','Nové heslo','password','autocomplete="new-password" maxlength="128"')}
+     ${text('repeat','Zopakujte nové heslo','password','autocomplete="new-password" maxlength="128"')}
+     ${btn('Změnit heslo a odhlásit',()=>perform(true),'primary')}
+   </form></div>`)
 }
-export function line(left,right) { return div('split',typeof left==='string'?el('span',{},left):left,typeof right==='string'?el('span',{},right):right) }
-export const heading=(title,...actions)=>line(el('h1',{},title),row(actions))
-export function date(t) {
-  return t && Number.isFinite(Date.parse(t)) ? new Date(t).toLocaleString('cs-CZ',{dateStyle:'medium',timeStyle:'short'}) : 'Bez údaje'
+async function reload(){
+ const next=await api('/state')
+ if(page==='security')next.security=await api('/security')
+ if(page==='collections'&&own()&&next.restricted)next.editorial=await api('/collections')
+ if(page==='merges'&&own()&&next.restricted)next.merging=await api('/merges')
+ state=next;if(area&&!item(area))area=""
+ if(!dirty)replace(item(record?.id)||scoped()[0])
+ if(page==='offline'&&can('packages'))return loadDistribution()
+ render()
 }
-export function credentials() {
-  const password=text('',{type:'password',required:true,autocomplete:'current-password'})
-  const otp=text('',{inputMode:'numeric',pattern:'[0-9]{6}',required:true,autocomplete:'one-time-code',maxLength:6})
-  return {
-    controls:[label('Heslo správce',password),label('Jednorázový kód',otp)],
-    take() {
-      const values={password:password.value,otp:otp.value}
-      password.value=otp.value=''
-      return values
-    }
-  }
+async function loadDistribution(){
+ distribution=null
+ render()
+ distribution=await api('/packages')
+ render()
 }
-let timer
-export function notify(message,error=false) {
-  const box=document.querySelector('#notice')
-  box.hidden=false
-  box.className=error?'error':''
-  box.replaceChildren(message,button('Zavřít',()=>{box.hidden=true},'plain'))
-  clearTimeout(timer)
-  timer=setTimeout(()=>{box.hidden=true},error?15000:5000)
+async function send(path,body,target=page,method){
+ const result=await api(path,body,method)
+ dirty=false;pending=null;page=target
+ if(result.id)selectedDraft=result.id
+ try{await reload()}catch(err){notify('Změna uložena, ale přehled se nepodařilo obnovit.',true);throw err}
+ notify('Hotovo · '+(result.ids?'Počet návrhů '+result.ids.length:'Změna zaznamenána'))
 }
-export const brand=()=>div('brand','ROCKFIELD')
-
-const numeric=['length','height','width','inclination','lat','lon','order']
-const lists=['aliases','gradeOrder']
-const rightsLabels={online:'Zobrazení',offline:'Offline',print:'Tisk',share:'Sdílení'}
-const optional = {
-  area:[],sector:['terrain','orientation'],
-  rock:['material','height','width','orientation','inclination','terrain','surface','lat','lon','visibility'],
-  route:['grade','scale','gradeOrder','length','orientation','routeType','protection']
+function render(){
+ const finishFocus=prepareViewFocus()
+ callbacks=[]
+ if(state.fieldPolicy){renderLimited();finishFocus();return}
+ const views={export:exportView,home,catalog:catalog,rules:catalog,topo:catalog,drafts,reports,import:imports,roles:users,audit,offline,tasks:workQueue}
+ views.definitions=definitionsPage
+ views.security=securityPage
+ if(own()&&restricted())pages.collections='Kolekce'
+ else delete pages.collections
+ views.collections=collectionPage
+ if(own()&&restricted())pages.merges='Duplicity'
+ else delete pages.merges
+ views.merges=mergePage
+ const content=views[page]()
+ shell.innerHTML=`<nav aria-label="Správa">${brand}
+ ${Object.keys(pages).map((p,n)=>allowed(p)?btn('<span aria-hidden="true">'+icons[n]+'</span>'+pages[p],()=>go(p),page===p?'on':''):'').join('')}
+ <div class="cap">${e(roles[me.role])}</div></nav>
+ <div><header><div class="tools">
+ <select aria-label="Oblast" ${bind(el=>{
+   if(!permit()){el.value=area;return}
+   area=el.value;dirty=false;q='';pending=null;replace(scoped()[0]);render()
+ },'change')}>${opt({'':'Všechny oblasti',...options(state.items.filter(i=>i.kind==='area'))},area)}</select>
+ <form ${bind(f=>{if(permit()){dirty=false;q=f.elements.q.value;go('catalog',filtered()[0])}},'submit')}>
+ <input name="q" type="search" aria-label="Hledat" placeholder="Hledat název, ID nebo zdroj…" value="${e(q)}"></form></div>
+ <div class="tools"><code>v${e(state.version)} · ${e(me.username)}</code>
+ ${btn('Zabezpečení',showSecurity)}
+ ${btn('↻ Obnovit',async()=>{if(permit()){dirty=false;pending=null;await reload()}})}
+ ${btn('Odhlásit',async()=>{if(permit()){try{await api('/logout',{})}finally{login()}}})}</div></header>
+ <main><div class="cap">Správa průvodce &nbsp; / &nbsp; Redakce &nbsp; / &nbsp; ${e(item(area)?.name||'Přehled')}</div>
+ <div class="title"><h1>${e(page==='home'?'Přehled oblasti':page==='security'?'Zabezpečení':pages[page])}</h1>
+ <div class="tools">${own()?btn('↓ Načíst soubor',()=>go('import')):''}${editor()?btn('＋ Přidat položku',create,'primary'):''}</div></div>${content}</main></div>`
+ finishFocus()
 }
-function valueString(value) {
-  if(value==null||value==='') return 'Bez údaje'
-  if(typeof value==='object') return JSON.stringify(value,(k,v)=>k==='src'?'[obrazová příloha]':v,2)
-  return String(value)
+let workFilter='all'
+const late=t=>!['closed','done'].includes(t.status)&&Date.parse(t.due)<Date.now()
+function workQueue(){
+ const records=scoped()
+ const fields=['restrictions','source','photos','access','protection','grade','rights','description']
+ const staff=Object.fromEntries(state.users.filter(u=>u.role!=='disabled'&&
+   (!u.expiresAt||Date.parse(u.expiresAt)>Date.now())).map(u=>[u.username,u.username]))
+ const assignees={'':'Bez přiřazení',...staff}
+ const states={open:'Otevřeno',waiting:'Čeká na zdroj',done:'Zpracováno',closed:'Uzavřeno'}
+ const create=own()&&records.length?panel('Naplánovat kontrolu',`<form class="stack" ${bind(f=>{
+   const data=Object.fromEntries(new FormData(f))
+   data.due=new Date(data.due+'Z').toISOString()
+   workFilter='all'
+   return send('/tasks',data)
+ },'submit')}>
+ <label>Položka úkolu<select name="itemId">${opt(options(records))}</select></label>
+ <label>Pole kontroly<select name="field">${opt(Object.fromEntries(fields.map(k=>[k,label[k]])))}</select></label>
+ <label>Pověřený správce<select name="assignee">${opt(assignees)}</select></label>
+ <label>Priorita<select name="priority">${opt({normal:'Běžná',urgent:'Naléhavá'})}</select></label>
+ ${text('due','Termín (UTC)','datetime-local')}${text('reason','Zadání')}
+ <button class="primary">Vytvořit úkol</button></form>`):''
+ const filters={all:'Vše',mine:'Moje',free:'Nepřiřazené',waiting:'Čeká na zdroj',over:'Po termínu'}
+ const tasks=(state.tasks||[]).filter(t=>(!area||records.some(r=>r.id===t.itemId))&&
+   ({all:true,mine:t.assignee===me.username,free:!t.assignee,waiting:t.status==='waiting',over:late(t)})[workFilter])
+   .sort((a,b)=>Number(b.priority==='urgent')-Number(a.priority==='urgent')||Date.parse(a.due)-Date.parse(b.due))
+ const jobs=tasks.map(t=>{
+   const target=item(t.itemId)
+   const update=(status,extra={})=>{
+     const reason=own()?prompt('Důvod změny úkolu'):undefined
+     if(own()&&!reason?.trim())return
+     return send('/tasks/'+t.id,{revision:t.revision,status,reason,...extra})
+   }
+   return '<div class="stack">'+row(target?btn(e(target.name)+' · '+e(label[t.field]),()=>go(t.field==='restrictions'?'rules':'catalog',target)):e(t.itemId),badge(states[t.status]))+
+     '<p>'+e(t.reason)+'</p>'+row((t.priority==='urgent'?'Naléhavé · ':'')+e(t.assignee||'Bez přiřazení'),date(t.due))+
+     (late(t)?note('Po termínu'):'')+
+     (t.status==='closed'?'':'<div class="tools">'+(target?btn('Čekat na zdroj',()=>update('waiting'))+
+       btn('Označit zpracované',()=>update('done')):'')+(own()?btn('Uzavřít úkol',()=>update('closed')):'')+'</div>'+
+       (own()&&target?`<form class="stack" ${bind(f=>update('open',{assignee:f.elements.assignee.value,
+         due:new Date(f.elements.due.value+'Z').toISOString()}),'submit')}>
+         <label>Předat správci<select name="assignee">${opt(assignees,t.assignee)}</select></label>
+         ${text('due','Nový termín (UTC)','datetime-local','required value="'+e(t.due.slice(0,16))+'"')}
+         <button>Předat a otevřít</button></form>`:''))+'</div>'
+ })
+ return '<div class="cols">'+panel('Fronta kontrol','<label>Zobrazit<select '+bind(el=>{workFilter=el.value;render()},'change')+'>'+opt(filters,workFilter)+'</select></label>'+list(jobs))+create+'</div>'
 }
-export function difference(before,after,choose=false) {
-  const view=div('stack')
-  const selected=new Map()
-  for(const g of changes(before,after)) {
-    const title=choose ? checkbox(g.label,true) : bold(g.label)
-    if(choose) selected.set(g.key,title.querySelector('input'))
-    const side=item=>el('pre',{},g.keys.map(k=>valueString(item?.[k])).join('\n'))
-    view.append(div('diff',title,div('grid',div('',muted('Před'),side(before)),div('',muted('Po'),side(after)))))
-  }
-  return {view,read:()=>compose(before,after,[...selected].filter(([,v])=>v.checked).map(([k])=>k))}
+function home(){
+ const items=scoped(),routes=items.filter(i=>i.kind==='route')
+ const issues=items.filter(i=>i.restrictions?.length&&rulesSummary(i.restrictions).status==='Neověřeno')
+ const expiring=items.filter(i=>i.expiresAt&&Date.parse(i.expiresAt)<=Date.now()+7*86400_000)
+   .sort((a,b)=>Date.parse(a.expiresAt)-Date.parse(b.expiresAt))
+ const working=state.drafts.filter(d=>d.status!=='published'&&(!area||items.some(i=>i.id===d.item.id||i.id===d.item.parentId)))
+ const incoming=state.reports.filter(r=>!['rejected','resolved'].includes(r.status)&&items.some(i=>i.id===r.itemId))
+ const count=(n,t,p)=>btn('<strong>'+String(n).padStart(2,'0')+'</strong>'+t,()=>go(p))
+ const stat=(title,pred)=>{const n=routes.filter(pred).length;return row(title,n+' / '+routes.length)+'<progress aria-label="'+title+'" max="'+routes.length+'" value="'+n+'"></progress>'}
+ const tasks=[...(state.tasks||[]).filter(t=>late(t)&&items.some(i=>i.id===t.itemId)).map(t=>
+   row('Po termínu · '+e(item(t.itemId).name),btn('Otevřít úkoly',()=>{workFilter='over';go('tasks')}))),
+ ...issues.map(i=>row('△ '+e(i.name),btn('Ověřit omezení',()=>go('rules',i)))),
+ ...expiring.map(i=>row(e(i.name)+' · '+date(i.expiresAt),btn(Date.parse(i.expiresAt)<=Date.now()?'Platnost skončila':'Vyprší do týdne',()=>go('catalog',i)))),
+ ...incoming.map(r=>row(e(item(r.itemId)?.name),btn('Hlášení · '+e(queue[r.status]),()=>{caseId=r.id;go('reports')}))),
+ ...working.map(d=>row(e(d.item.name),btn(e(statuses[d.status]),()=>{selectedDraft=d.id;go('drafts')})))]
+ return `<div class="stack"><div class="stat">${allowed('reports')?count(incoming.length,'Hlášení z terénu','reports'):''}${count(issues.length,'Omezení ke kontrole','rules')}${allowed('drafts')?count(working.length,'Rozpracované změny','drafts'):''}</div>
+ <div class="cols">${panel('Co vyžaduje pozornost',!items.length&&!tasks.length?empty("Katalog je prázdný. Vlastník založí oblast, doloží původ a předá návrh jinému kontrolorovi. Po schválení a vydání můžete přidávat sektory, skály a cesty."):list(tasks))}
+ <div class="stack">${panel('Pokrytí oblasti',routes.length?stat('Cesty se stupnicí',i=>i.scale)+stat('Ověřené linie',i=>item(i.parentId)?.photos?.some(p=>p.rights?.online&&p.lines?.some(l=>l.routeId===i.id&&l.verified)))+stat('Dostupné offline',i=>i.rights?.offline):empty('Žádné vydané cesty.'))}
+ ${panel('Naposledy v katalogu',list(items.slice().sort((a,b)=>b.revision-a.revision).slice(0,5).map(i=>row(btn(e(i.name),()=>go('catalog',i)),badge('v'+i.revision)))))}</div></div></div>`
 }
-
-function gallery(c,item) {
-  let photos=[...(item.photos||[])], current
-  const root=div('stack')
-  const routes=c.items.filter(v=>v.parentId===item.id && v.kind==='route')
-  function show() {
-    current?.destroy()
-    current=null
-    root.replaceChildren(h('Fotografie a topo'),muted('Každý podklad vyžaduje doložený původ a oprávnění. Nahrání ani zákres nic nezveřejní.'))
-    photos.forEach((v,i)=>{
-      root.append(line(div('',bold(v.alt||v.id),muted(v.author+' · '+v.license)),
-        row(button('Upravit',()=>open(i)),button('Odebrat',()=>{
-          if(confirm('Odebrat z návrhu fotografii včetně linií?')) {
-            photos.splice(i,1)
-            c.dirty()
-            show()
-          }
-        },'danger'))))
-    })
-    root.append(button('Přidat podklad',()=>open(photos.length)))
-  }
-  function open(i) {
-    if(photos[i]&&item.expiresAt&&!(Date.parse(item.expiresAt)>Date.now()))
-      return notify('Zobrazení podkladu je pozastavené. Nejdříve ověřte práva a platnost.',true)
-    const target=div('')
-    const save=()=>{
-      try {
-        photos[i]=current.read()
-        c.dirty()
-        show()
-      } catch(e) { notify(e.message,true) }
-    }
-    const initial=photos[i]
-    const approved=c.items.find(v=>v.id===item.id)?.photos?.find(v=>v.id===initial?.id)
-    root.replaceChildren(target,row(button('Převzít do návrhu',save,''),button('Zrušit úpravu podkladu',show)))
-    current=mountTopo(target,{routes,initial,approved,onChange:()=>c.dirty()})
-  }
-  show()
-  return {root,read(){
-    if(current) throw Error('V části Fotografie a topo dokončete nebo zrušte úpravu podkladu.')
-    return photos
-  }}
-}
-function field(key,item,items) {
-  const old=item[key]
-  let input, read
-  if(key==='parentId') {
-    const options=items.filter(v=>v.kind===parents[item.kind]).map(v=>[v.id,v.name+' · '+v.id])
-    input=select([['','Vyberte položku'],...options],old,{required:true})
-  } else if(key==='visibility') {
-    input=select([['','Bez údaje'],['hidden','Skrytá'],['approximate','Přibližná'],['exact','Přesná']],old)
-  } else if(numeric.includes(key)) {
-    input=text(old,{type:'number',step:key==='order'?'1':'any'})
-    read=()=>input.value===''?null:input.valueAsNumber
-  } else if(lists.includes(key)) {
-    input=text(old?.join(', '),{placeholder:'Oddělte čárkou'})
-    read=()=>input.value.split(',').map(s=>s.trim()).filter(Boolean)
-  } else if(key.endsWith('At')) {
-    input=text(old?.replace(/Z$/,''),{type:'datetime-local',step:'any',required:key==='checkedAt'})
-    read=()=>input.value?new Date(input.value+'Z').toISOString():null
-  } else if(['description','approach','descent','access','proof'].includes(key)) {
-    input=el('textarea',{value:old??'',required:key==='proof'})
-  } else {
-    input=text(old,{placeholder:'Bez údaje',required:['name','source'].includes(key)})
-  }
-  input.name=key
-  const original=input.value
-  return {node:label(fields[key]+(key.endsWith('At')?' · UTC':''),input),
-    read:()=>old!==undefined && input.value===original ? old : read?read():input.value.trim()||null}
-}
-function panel(c,initial,base,mode) {
-  const body=div('stack')
-  const controls={}
-  function group(keys) {
-    return div('grid',keys.map(k=>{
-      controls[k]=field(k,initial,c.items)
-      return controls[k].node
-    }))
-  }
-  const main=[group(['name',...(initial.kind==='area'?[]:['parentId']),...(c.state.restricted===false?['order']:[]),'aliases']),
-    group(optional[initial.kind].filter(k=>c.state.restricted===false||!['inclination','terrain','routeType','surface','width'].includes(k))),
-    group(['description','access','approach','descent'])]
-  const checks=Object.entries(c.state.restricted===false?{...rightsLabels,export:'Export'}:rightsLabels).map(([k,v])=>[k,checkbox(v,!!initial.rights?.[k])])
-  const provenance=[h('Původ a oprávnění'),
-    c.state.restricted!==false&&muted('Pro vydání je nutný konec platnosti, veřejná citace včetně licence a držitele práv a externí schválení přesné verze. Údaje v citaci oddělte znakem „ · “.'),
-    group(['source','proof','changedAt','checkedAt','expiresAt']),
-    row(checks.map(([,v])=>v)),muted('Nevyplněný údaj se nepřevede na nulu. Datum kontroly nemusí být datem změny zdroje.')]
-  const rulesNode=div('stack')
-  let rulesChanged=false
-  const rules=mountRules(rulesNode,{initial:initial.restrictions||[],onChange(){rulesChanged=true;c.dirty()}})
-  const media=initial.kind==='rock'&&c.state.restricted===false?gallery(c,initial):null
-  const tabs=div('tabs'), sections=new Map()
-  const areas=[['data','Údaje',[...main,...provenance]],['rules','Omezení',[rulesNode]]]
-  if(media) areas.push(['photos','Fotografie a topo',[media.root]])
-  function switchTo(key) {
-    for(const [id,{tab,container}] of sections) {
-      tab.className=id===key?'selected':'secondary'
-      container.hidden=id!==key
-    }
-  }
-  for(const [key,name,content] of areas) {
-    const tab=button(name,()=>switchTo(key)),container=div('stack',content)
-    sections.set(key,{tab,container})
-    tabs.append(tab)
-    body.append(container)
-  }
-  switchTo(sections.has(mode)?mode:'data')
-  if(c.state.restricted!==false) controls.expiresAt.node.lastElementChild.required=true
-  const reason=el('textarea',{required:true,maxLength:500,placeholder:'Proč je úprava potřebná?'})
-  const verify=checkbox('Ověřil/a jsem skutečný původ, oprávnění a správnost vybraných údajů včetně případných bezpečnostních informací.')
-  const preview=div('stack')
-  const edit=div('stack',tabs,body,button('Porovnat změny',compare,''))
-  const container=card(line(h(kinds[initial.kind]+' · '+(initial.name||'Nová položka')),badge('Revize '+initial.revision)),
-    muted('ID '+initial.id),edit,preview)
-  container.addEventListener('input',c.dirty)
-  function compare() {
-    try {
-      const proposed={...initial}
-      for(const [k,control] of Object.entries(controls)) {
-        const input=control.node.lastElementChild
-        if(!input.checkValidity()) {
-          switchTo('data')
-          input.reportValidity()
-          return
-        }
-        const value=control.read()
-        if(initial[k]===undefined && (value==null||Array.isArray(value)&&!value.length)) continue
-        proposed[k]=value
-      }
-      proposed.rights=Object.fromEntries(checks.map(([k,v])=>[k,v.querySelector('input').checked]))
-      if(!proposed.rights.export && initial.rights?.export==null) delete proposed.rights.export
-      if(rulesChanged) proposed.restrictions=rules.read()
-      if(media && (initial.photos || media.read().length)) proposed.photos=media.read()
-      const restore=base && !c.state.items.some(v=>v.id===base.id)
-      const diff=difference(base,proposed,!!base&&!restore)
-      if(!restore && !changes(base,proposed).length) throw Error('Nic se nezměnilo.')
-      const matches=[...c.state.items,...c.state.archived].filter(v=>v.id!==initial.id &&
-        (fold(v.name)===fold(proposed.name)||proposed.lat!=null&&v.lat===proposed.lat&&v.lon===proposed.lon))
-      verify.querySelector('input').checked=false
-      const impacts=descendants(c.items,initial.id)
-      const save=button('Uložit návrh',()=>{
-        try {
-          const item=base&&!restore?diff.read():proposed
-          if(!reason.value.trim()||!verify.querySelector('input').checked) throw Error('Doplňte důvod a potvrďte kontrolu.')
-          if(base&&!restore&&!changes(base,item).length) throw Error('Vyberte změnu.')
-          validate(item,c.state.items)
-          if(item.restrictions?.some(r=>!r.verified||r.conflict)) throw Error('Nejdřív doložte pravidlo a vyřešte případné rozpory.')
-          c.mutate('/drafts',{item,reason:reason.value.trim()},'drafts')
-        } catch(e) { notify(e.message,true) }
-      },'')
-      preview.replaceChildren(h(restore?'Obnovení z archivu':'Kontrola před uložením'),
-        muted('Vybrané změny tvoří jeden návrh. Vydání vyžaduje nezávislou kontrolu.'),
-        ...matches.map(v=>warn('Prověřte shodu s položkou '+v.name+' · '+v.id+'. Rozlišení popište v důvodu.')),
-        ...(base&&base.parentId!==proposed.parentId?[warn('Přesun ovlivní přístup, omezení a vazby. Potomci: '+(impacts.map(v=>v.name).join(', ')||'žádní'))]:[]),
-        diff.view,label('Důvod změny',reason),verify,
-        row(button('Zpět k úpravám',()=>{edit.hidden=false;preview.hidden=true}),save))
-      edit.hidden=true
-      preview.hidden=false
-      container.scrollIntoView()
-    } catch(e) { notify(e.message,true) }
-  }
-  return container
-}
-
-function newItem(kind,parentId) {
-  return {kind,id:kind+'-'+crypto.randomUUID(),parentId:parentId||null,revision:0,demo:false,verified:true}
-}
-export function catalog(c,page,id,override) {
-  const mode=page==='photos'?'photos':page==='rules'?'rules':'data'
-  const items=tree(c.items).filter(v=>mode!=='photos'||v.kind==='rock')
-  const base=override?.base||items.find(v=>v.id===id)||(!override?items[0]:null)
-  const item=override?.item||base
-  const add=kind=>c.go('catalog',null,{item:newItem(kind,item?.kind===parents[kind]?item.id:null)})
-  const addButtons=[]
-  if(c.can('edit')) {
-    for(const [key,name] of Object.entries(kinds)) {
-      if(key==='area'?c.can('roles'):c.items.some(v=>v.kind===parents[key]))
-        addButtons.push(button('+ '+name,()=>add(key)))
-    }
-  }
-  const search=text(c.query,{type:'search',placeholder:'Název, ID nebo zdroj…','aria-label':'Hledat v katalogu'})
-  const list=div('treelist')
-  function filter() {
-    c.query=search.value
-    list.replaceChildren(...findItems(items,c.query).map(v=>button(
-      [v.name,v.grade?' · '+v.grade:'',el('small',{},kinds[v.kind]+' · '+v.id)],
-      ()=>c.go(page,v.id),'tree depth'+Object.keys(kinds).indexOf(v.kind)+(v.id===item?.id?' selected':''))))
-    if(!list.childElementCount) list.append(muted('Žádné položky ve výběru.'))
-  }
-  search.oninput=filter
-  filter()
-  const content=div('stack')
-  if(item) {
-    const summary=rulesSummary(item.restrictions,Date.now(),navigator.onLine)
-    content.append(warn('Přístup a omezení · '+summary.status,...summary.entries.map(({rule})=>div('',rule.text))))
-    if(c.can('edit')) content.append(panel(c,item,base,mode))
-    else content.append(card(h(item.name),muted(item.source),difference(null,item).view))
-    if(base&&c.can('publish')&&!override) {
-      const reason=text('',{placeholder:'Důvod pozastavení'})
-      const impact=[base,...descendants(c.items,base.id)]
-      content.append(card(h('Pozastavit zveřejnění'),muted('Do archivu se přesunou · '+impact.map(v=>v.name).join(', ')),
-        label('Důvod',reason),button('Archivovat podstrom',()=>{
-          if(!reason.value.trim()) return notify('Uveďte důvod.',true)
-          if(confirm('Pozastavit zveřejnění všech vypsaných položek ('+impact.length+')?'))
-            c.mutate('/archive',{id:base.id,revision:base.revision,reason:reason.value.trim()},'archive')
-        },'danger')))
-    }
-  } else content.append(card(h('Zatím bez záznamů'),muted('Přidejte pouze doložený obsah. Začněte oblastí a po jejím vydání pokračujte sektorem, skálou a cestami.')))
-  const title={catalog:'Katalog',photos:'Fotografie a topo',rules:'Omezení a zdroje'}[page]
-  const detail=page==='photos'||mode==='rules'
-  return [heading(title,...(detail?[button('Otevřít katalog',()=>c.go('catalog'))]:addButtons)),
-    div('catalog',card(h('Strom oblasti'),search,list),content)]
-}
-
-const stages={draft:'Rozpracováno',submitted:'Ke kontrole',approved:'Schváleno',returned:'Vráceno',published:'Vydáno'}
-const auditLabels={login:'Přihlášení',create:'Založení účtu','issue-code':'Vydání kódu',draft:'Uložení návrhu',
-  submit:'Předání ke kontrole',approve:'Schválení',return:'Vrácení',publish:'Vydání',discard:'Odstranění návrhu',
-  import:'Import',archive:'Archivace',moderate:'Moderace',denied:'Zamítnutý přístup',role:'Změna role'}
-function auditLabel(value) {
-  const [action,detail]=value.split(':')
-  return (auditLabels[action]||action)+(detail?' · '+(roles[detail]||reportStages[detail]||detail):'')
-}
-const reportStages={new:'Nové',assigned:'Převzato',waiting:'Čeká na podklady',forwarded:'Předáno správci',resolved:'Vyřešeno',rejected:'Zamítnuto'}
-const actionNames={submit:'Předat ke kontrole',approve:'Schválit',return:'Vrátit k úpravě',publish:'Vydat',delete:'Zahodit návrh'}
-const pageButton=(c,key,title,count)=>button([bold(String(count).padStart(2,'0')),title],()=>c.go(key),'')
-const active=r=>!['rejected','resolved'].includes(r.status)
-function coverage(c) {
-  const routes=c.items.filter(i=>i.kind==='route')
-  if(!routes.length) return muted('Žádné vydané cesty.')
-  const rocks=new Map(c.items.filter(v=>v.kind==='rock').map(r=>[r.id,r]))
-  const checks=[
-    ['Doložený stupeň',v=>v.grade&&v.scale&&v.source&&v.verified],
-    ['Ověřená linie',v=>rocks.get(v.parentId)?.photos?.some(p=>p.verified&&p.rights.online&&p.lines?.some(l=>l.routeId===v.id&&l.verified))],
-    ['Povolený offline text',v=>v.rights.offline&&(!v.expiresAt||Date.parse(v.expiresAt)>Date.now())],
-    ['Poloha skály',v=>rocks.get(v.parentId)?.lat!=null&&['exact','approximate'].includes(rocks.get(v.parentId)?.visibility)]
-  ]
-  return checks.map(([title,test])=>{
-    const missed=routes.filter(v=>!test(v))
-    const count=routes.length-missed.length
-    return el('details',{},el('summary',{},title+' · '+count+' / '+routes.length,el('progress',{value:count,max:routes.length})),
-      !missed.length?muted('Pokryty všechny vydané cesty.'):missed.map(v=>button(v.name,()=>c.go('catalog',v.id))))
-  })
-}
-export function overview(c) {
-  const pending=c.drafts.filter(d=>d.status!=='published')
-  const reports=c.reports.filter(active)
-  const issues=c.items.filter(v=>v.restrictions?.length&&rulesSummary(v.restrictions,Date.now(),navigator.onLine).status==='Neověřeno'||
-    Date.parse(v.expiresAt)<Date.now()+7*86400000)
-  const tasks=[
-    ...issues.map(v=>button([v.name,muted('Zkontrolovat omezení nebo konec platnosti')],()=>c.go('rules',v.id),'entry')),
-    ...reports.map(r=>button([r.field||'Hlášení',muted(r.reason)],()=>c.go('reports',r.id),'entry')),
-    ...pending.map(d=>button([d.item.name,muted(stages[d.status]+' · '+d.author)],()=>c.go('drafts',d.id),'entry'))
-  ]
-  return [heading('Přehled správy',button('Otevřít katalog',()=>c.go('catalog'),'')),
-    div('hero',pageButton(c,'catalog','Vydané položky',c.items.length),
-      c.can('moderate')?pageButton(c,'reports','Aktivní hlášení',reports.length):pageButton(c,'rules','Nutná kontrola',issues.length),
-      c.user.role!=='moderator'?pageButton(c,'drafts','Nevydané návrhy',pending.length):pageButton(c,'catalog','Cesty',c.items.filter(v=>v.kind==='route').length)),
-    div('layout',card(h('Vyžaduje pozornost'),!c.items.length&&muted('V tomto výběru zatím není zveřejněný obsah.'),
-      tasks.length?div('list',tasks):muted('Žádné čekající úkoly.')),
-    div('stack',card(h('Pokrytí katalogu'),coverage(c),muted('Pokrytí nevypovídá o přístupnosti ani bezpečnosti.')),
-      c.can('audit')&&card(line(h('Poslední události'),button('Historie',()=>c.go('audit'))),
-        c.state.audit.slice(0,4).map(v=>line(auditLabel(v.action),muted(date(v.at)))))))]
-}
-
-function mediaReview(item) {
-  if(!item.photos?.length) return null
-  return item.photos.map(p=>{
-    if(!item.verified||!item.proof||!item.rights?.online||!p.verified||!p.proof||!p.author||!p.license||
-      !p.rights?.online||!/^data:image\/(?:png|jpeg);base64,/.test(p.src)||
-      item.expiresAt&&!(Date.parse(item.expiresAt)>Date.now())) return warn('Podklad není dostupný pro kontrolu.')
-    const picture=div('reviewImage',el('img',{src:p.src,alt:p.alt}))
-    const ns='http://www.w3.org/2000/svg'
-    const svg=document.createElementNS(ns,'svg')
-    svg.setAttribute('viewBox','0 0 1000 1000')
-    svg.setAttribute('preserveAspectRatio','none')
-    const lines=p.lines.filter(l=>l.verified)
-    lines.forEach((l,i)=>{
-      const points=l.points.map(([x,y])=>[x*1000,y*1000].join(',')).join(' ')
-      for(const [color,width] of [['white',10],['#ab3a17',5]]) {
-        const path=document.createElementNS(ns,'polyline')
-        path.setAttribute('points',points)
-        path.setAttribute('stroke',color)
-        path.setAttribute('stroke-width',width)
-        path.setAttribute('fill','none')
-        svg.append(path)
-      }
-      const index=document.createElementNS(ns,'text')
-      index.setAttribute('x',l.points[0][0]*1000)
-      index.setAttribute('y',l.points[0][1]*1000)
-      index.setAttribute('style','paint-order:stroke;stroke:white;stroke-width:6px;font:bold 46px sans-serif')
-      index.textContent=i+1
-      svg.append(index)
-    })
-    picture.append(svg)
-    return div('stack',picture,muted(p.author+' · '+p.license),
-      lines.map((v,i)=>bold((i+1)+' · '+v.routeId)))
-  })
-}
-function rework(c,d,live) {
-  // A stale proposal must never silently replace a concurrent change.
-  const source=d.status==='published'?d.before:d.item
-  const archived=c.state.archived.some(v=>v.id===d.item.id)
-  if(!source || archived || !c.can('edit') || !live&&d.item.revision!==0) return null
-  if(!live) return button('Upravit jako nový návrh',()=>{
-    const item={...source,proof:'',checkedAt:null,rights:{online:false,offline:false,print:false,share:false}}
-    delete item.photos
-    c.go('catalog',null,{item})
-  })
-  const restore=d.status==='published'
-  const choices=new Map()
-  const details=el('details',{},el('summary',{},restore?'Obnovit pole z předchozí verze':'Převzít pole do nového návrhu'),
-    muted('Začněte aktuální verzí. Zdroje, omezení, souřadnice, média a oprávnění znovu prověřte samostatně v editoru.'))
-  for(const g of changes(d.before,d.item)) {
-    if(['parentId','source','restrictions','photos','lat'].includes(g.key)) continue
-    const option=checkbox(g.label)
-    choices.set(g.keys,option.querySelector('input'))
-    details.append(option)
-  }
-  details.append(button('Otevřít nový návrh',()=>{
-    const item=structuredClone(live)
-    for(const [keys,choice] of choices) if(choice.checked) for(const key of keys) item[key]=source[key]??null
-    c.go('catalog',null,{base:live,item})
-  }))
-  return details
+function create(){
+ if(!permit())return
+ const parent=item(record?.id)
+ const kind=({area:'sector',sector:'rock',rock:'route',route:'route'})[parent?.kind]||'area'
+ dirty=false;go('catalog',{name:'',kind,id:'D-'+crypto.randomUUID().slice(0,8),parentId:parent?.kind==='route'?parent.parentId:parent?.id||null,revision:0,rights:{online:false,offline:false,share:false,print:false},demo:false,verified:false,proof:''})
 }
 
-function review(c,d) {
-  const live=[...c.state.items,...c.state.archived].find(v=>v.id===d.item.id)
-  const stale=(live?.revision??0)!==d.item.revision && d.status!=='published'
-  const status=stages[d.status]
-  const controls=div('stack')
-  const reason=el('textarea',{maxLength:500})
-  const check=checkbox('Ověřil/a jsem zdroje, rozsah práv, omezení, bezpečnostní údaje i dotčené přílohy.')
-  const available=actions(d,c.user)
-  const choices=[]
-  const keysText=keys=>keys.map(k=>fields[k]||k).join(' · ')
-  if(d.approvedFields) controls.append(muted('Schváleno · '+keysText(d.approvedFields)))
-  if(d.publishedFields) controls.append(muted('Vydáno · '+keysText(d.publishedFields)))
-  if(available.includes('approve')||available.includes('publish')) {
-    const groups=reviewGroups(d)
-    if(groups) {
-      controls.append(h(available.includes('approve')?'Pole ke schválení':'Pole k vydání'),
-        muted('Vydání uzavře návrh. Vynechané změny je nutné předložit znovu.'))
-      for(const keys of groups) {
-        const input=checkbox(keysText(keys),true)
-        choices.push([keys,input.querySelector('input')])
-        controls.append(input)
-      }
-    } else controls.append(muted('Nová položka nebo změna původu a práv vyžaduje kontrolu celku.'))
-  }
-  if(available.includes('return')) controls.append(label('Důvod vrácení',reason))
-  if(available.includes('approve')||available.includes('publish')) controls.append(check)
-  const buttons=row()
-  for(const a of available) {
-    const safety=['approve','publish'].includes(a)
-    const btn=button(actionNames[a],()=>{
-      if(a==='return'&&!reason.value.trim()) return notify('Uveďte důvod vrácení.',true)
-      if(safety&&!check.querySelector('input').checked) return notify('Potvrďte kontrolu podkladů.',true)
-      const selected=safety&&choices.length?choices.flatMap(([keys,input])=>input.checked?keys:[]):null
-      if(selected&&!selected.length) return notify('Vyberte pole.',true)
-      if(safety||a==='submit') {
-        try {
-          const subset=selected?{...d.before,...Object.fromEntries(selected.map(k=>[k,d.item[k]]))}:d.item
-          validate(subset,c.state.items)
-          reviewable(subset)
-          if(c.state.restricted!==false && (!subset.expiresAt||subset.restrictions?.some(r=>!r.until||r.source!==subset.source)))
-            throw Error('Vydání vyžaduje platnost položky, termíny omezení a shodnou citaci.')
-        } catch(e) {return notify(e.message,true)}
-      }
-      if(['delete','publish'].includes(a)&&!confirm(actionNames[a]+' · '+d.item.name+'?')) return
-      c.mutate('/drafts/'+d.id+(a==='delete'?'':'/'+a),a==='return'?{reason:reason.value.trim()}:selected?{fields:selected}:{},'drafts',a==='delete'?'DELETE':'POST',a==='delete'?null:d.id)
-    },a==='delete'?'danger':a==='return'?'secondary':'')
-    btn.disabled=stale&&a!=='delete'&&a!=='return'
-    buttons.append(btn)
-  }
-  controls.append(buttons)
-  return card(line(h(d.item.name),badge(status)),muted(d.item.id+' · '+kinds[d.item.kind]+' · autor '+d.author),
-    bold(d.reason),d.reviewer&&muted('Kontrola · '+d.reviewer),d.comment&&warn(d.comment),
-    stale&&warn('Základní verze se změnila. Porovnejte návrh s aktuální verzí.'),
-    difference(d.before,d.item).view,c.state.restricted===false&&!stale&&d.status!=='published'&&mediaReview(d.item),
-    stale&&live&&el('details',{},el('summary',{},'Rozdíl mezi základem a současnou verzí'),difference(d.before,live).view),
-    controls,rework(c,d,live))
+function field(obj,key,title=label[key],type='text'){
+ const val=obj[key]
+ const time=type==='datetime-local'
+ const checkbox=type==='checkbox'
+ const updater=el=>{
+   let next=el.value
+   if(checkbox) next=el.checked
+   else if(!next.trim()) next=null
+   else if(type==='number')next=Number(next)
+   else if(time)next=new Date(next+'Z').toISOString()
+   else if(Array.isArray(val)||['aliases','gradeOrder'].includes(key))next=next.split(',').map(s=>s.trim()).filter(Boolean)
+   if(key==='parentId'&&obj===record&&state.definitions?.some(d=>d.areaId)){
+     const root=itemArea({...obj,parentId:next},state.items)
+     if(obj.attributes?.some(a=>a.definition.areaId&&a.definition.areaId!==root)){
+       el.value=val||''
+       throw Error('Nejdříve zkontrolujte místní údaje této oblasti.')
+     }
+     obj.parentId=next;dirty=true;render();return
+   }
+   obj[key]=next
+   dirty=true
+   $('#intake')?.replaceChildren()
+   $('#conversion')?.replaceChildren()
+ }
+ const required=obj===record&&(['name','source','verified','proof','checkedAt','parentId'].includes(key)||
+   key==='expiresAt'&&restricted())||obj===record?.rights&&key==='online'
+ const binding=bind(updater,'input')+(required?' required':'')
+ if(checkbox)return '<label><input type="checkbox" '+binding+(val?' checked':'')+'>'+title+'</label>'
+ if(type==='textarea')return '<label>'+title+'<textarea rows="3" '+binding+'>'+e(val)+'</textarea></label>'
+ if(typeof type==='object')return '<label>'+title+'<select '+binding+'>'+opt(type,val)+'</select></label>'
+ return `<label>${title}${time?' (UTC)':''}<input ${binding} type="${type}" ${type==='number'?'step="any"':''} value="${e(time?val?.slice(0,16):val)}"></label>`
 }
-export function drafts(c,id) {
-  const list=div('list'), detail=div('')
-  const filter=select([['','Všechny stavy'],...Object.entries(stages)],'',{'aria-label':'Stav návrhu'})
-  const query=text('',{type:'search',placeholder:'Název, autor nebo ID','aria-label':'Najít návrh'})
-  function update() {
-    const rows=c.drafts.filter(d=>(!filter.value||d.status===filter.value)&&fold([d.item.name,d.item.id,d.author,d.id].join(' ')).includes(fold(query.value)))
-    const selected=rows.find(v=>v.id===id)||rows[0]
-    list.replaceChildren(...rows.map(d=>button([d.item.name,muted(stages[d.status]+' · '+d.author)],()=>{
-      id=d.id
-      update()
-    },'entry'+(d===selected?' selected':''))))
-    detail.replaceChildren(selected?review(c,selected):card(muted('Žádné návrhy ve výběru.')))
-  }
-  query.oninput=filter.onchange=update
-  update()
-  return [heading('Návrhy a revize'),div('catalog',card(h('Fronta návrhů'),query,filter,list),detail)]
+function licenses(obj){
+ return '<div class="tools">'+Object.keys(rights).map(k=>field(obj.rights,k,rights[k],'checkbox')).join('')+'</div>'+
+ (obj===record?field(obj.rights,'export','Právo exportu','checkbox'):'')+
+ field(obj,'proof','Odkaz na doklad práv · interní')+field(obj,'verified','Původ a oprávnění k použití jsem ověřil/a','checkbox')
+}
+const fieldTypes={text:'Text',number:'Číslo s jednotkou',date:'Datum',choice:'Jedna volba',multi:'Více voleb',link:'Odkaz na zdroj',scale:'Stupnice obtížnosti'}
+function fieldDelegation(){
+ if(!own())return ''
+ const active=state.definitionDelegates||[]
+ const employees=state.users.filter(u=>['editor','reviewer'].includes(u.role)&&u.areaId&&
+   (active.some(a=>a.username===u.username)||item(u.areaId)&&(!u.expiresAt||Date.parse(u.expiresAt)>Date.now())))
+ if(!employees.length)return ''
+ const form=(staff,enabled)=>!staff.length?'':`<form class="stack" ${bind(f=>{
+   const data=Object.fromEntries(new FormData(f))
+   const user=staff.find(u=>u.username===data.username)
+   f.reset()
+   return send('/definitions/delegate',{...data,enabled,areaId:user.areaId})
+ },'submit')}>
+ <label>Pracovník a oblast<select name="username">${opt(Object.fromEntries(staff.map(u=>[u.username,u.username+' · '+u.areaId])))}</select></label>
+ ${text('reason','Důvod pověření nebo odebrání')}
+ ${text('password','Heslo vlastníka','password','required autocomplete="current-password"')}
+ ${text('otp','Nový jednorázový kód','text','required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"')}
+ <button>${enabled?'Pověřit správou polí':'Odebrat pověření'}</button></form>`
+ return panel('Pověření ke správě místních polí',
+   list(active.map(u=>'<strong>'+e(u.username)+' · '+e(u.areaId)+'</strong>'))+
+   form(employees.filter(u=>!active.some(a=>a.username===u.username)),true)+form(active,false))
+}
+function batchFields(defs,areas){
+ if(!own())return ''
+ const fields=defs.filter(d=>d.type!=='scale')
+ const labels=array=>opt({'':'Vyberte…',...Object.fromEntries(array.map(d=>
+   [d.id,d.label+' · '+d.id+' · '+kinds[d.kind]+' · '+fieldTypes[d.type]+(d.unit?' ('+d.unit+')':'')]))})
+ const targets=el=>{
+   const from=fields.find(d=>d.id===el.value)
+   el.form.elements.to.innerHTML=labels(fields.filter(d=>d.kind===from?.kind&&d.id!==from.id))
+ }
+ const load=async form=>{
+   if(!permit())return
+   const values=new FormData(form)
+   const scope={from:values.get('from'),to:values.get('to')}
+   const root=area||values.get('root')
+   if(root)scope.areaId=root
+   const ids=values.get('ids').trim()
+   if(ids)scope.ids=ids.split(/[\s,]+/)
+   if(!scope.ids&&!scope.areaId)throw Error('Zvolte oblast nebo zadejte ID položek.')
+   const view=await api('/definitions/batch/preview',scope)
+   dirty=false
+   const out=$('#batch-rows')
+   if(!view.rows.length){out.innerHTML=empty('V oblasti nejsou žádné vydané položky s původním údajem.');return}
+   for(const input of form.elements)input.disabled=true
+   const restart=()=>{
+     if(!permit())return
+     dirty=false
+     out.replaceChildren()
+     for(const input of form.elements)input.disabled=false
+   }
+   out.innerHTML=btn('Změnit rozsah',restart)+batchInputs(scope,view)
+ }
+ return panel('','<details><summary>Dávkový převod údajů</summary><div class="stack">'+
+   note('Převod vyžaduje dvě ID stejné úrovně. Každý vybraný řádek vytvoří jeden neveřejný návrh.')+
+   '<form class="stack" '+bind(load,'submit')+'><div class="grid">'+
+   '<label>Původní ID dávky<select required name="from" '+bind(targets,'change')+'>'+labels(fields)+'</select></label>'+
+   '<label>Nové ID dávky<select required name="to">'+labels([])+'</select></label></div>'+
+   '<div class="grid"><label>Oblast převodu<select name="root">'+
+   opt(area?{[area]:areas[area]}:{'':'Jen zadaná ID',...areas},area)+'</select></label>'+
+   text('ids','ID položek','text','autocomplete="off"')+'</div>'+
+   empty('Vyberte oblast, zadejte ID oddělená čárkou nebo použijte obojí. Nejvýše 100 položek.')+
+   '<button>Načíst položky dávky</button></form><div id="batch-rows" class="stack"></div></div></details>')
+}
+function batchValue(d,id){
+ const title='Nová hodnota · '+e(id)
+ if(d.type==='choice')return '<label>'+title+'<select name="value">'+
+   opt({'':'Vyberte…',...Object.fromEntries(d.choices.map(v=>[v,v]))})+'</select></label>'
+ if(d.type==='multi')return '<label>'+title+'<textarea name="value" rows="3"></textarea></label>'+
+   empty('Každou volbu na vlastní řádek v ověřeném pořadí.')
+ return text('value',title,d.type==='link'?'url':d.type,d.type==='number'?'min="0" step="any"':'')
+}
+const batchDisplay=(d,value)=>e(JSON.stringify(value))+(d.unit?' '+e(d.unit):'')
+function batchInputs(scope,view){
+ const {from,to,version,rows}=view
+ const describe=d=>'<div class="soft"><strong>'+e(d.label)+'</strong> · '+e(d.id)+' · v'+d.revision+
+   '<p>'+fieldTypes[d.type]+' '+e(d.unit)+' · '+(d.filter?'Lze filtrovat':'Bez filtru')+' · '+e(d.areaId||'Globální')+'</p>'+
+   (d.choices?'<p>'+d.choices.map(e).join(' · ')+'</p>':'')+'</div>'
+ const inputs=rows.map(r=>{
+   const name='<h3>'+e(r.name)+' · '+e(r.id)+' · r'+r.revision+'</h3>'
+   if(r.blocked)return '<div>'+name+note(e(r.conflict))+'</div>'
+   return '<section class="soft stack" data-convert="'+e(r.id)+'">'+name+
+     '<p>Původní hodnota · '+batchDisplay(from,r.before.value)+'</p><small>'+e(r.before.source)+' · '+date(r.before.checkedAt)+'</small>'+
+     '<div class="grid">'+batchValue(to,r.id)+text('source','Citace · '+e(r.id),'text','')+
+     text('checkedAt','Kontrola v UTC · '+e(r.id),'datetime-local','step="0.001"')+
+     text('proof','Doklad · '+e(r.id),'text','autocomplete="off"')+'</div>'+
+     '<label><input type="checkbox" name="verified">Ověřit převod · '+e(r.id)+'</label></section>'
+ }).join('')
+ const invalidate=()=>{dirty=true;$('#batch-result').replaceChildren()}
+ const compare=async f=>{
+   invalidate()
+   const entries=[]
+   for(const section of f.querySelectorAll('[data-convert]')){
+     const get=name=>section.querySelector('[name="'+name+'"]')
+     if(!get('verified').checked)continue
+     const id=section.dataset.convert
+     const raw=get('value').value
+     const value=to.type==='number'?(raw===''?null:Number(raw)):to.type==='multi'?raw.split('\n'):raw
+     const when=get('checkedAt').value
+     entries.push({id,revision:rows.find(r=>r.id===id).revision,verified:true,value,
+       source:get('source').value,proof:get('proof').value,checkedAt:when?new Date(when+'Z').toISOString():null})
+   }
+   if(!entries.length)throw Error('Označte nejméně jeden ověřený řádek.')
+   const proposal={...scope,version,fromRevision:from.revision,toRevision:to.revision,entries}
+   const comparison=await api('/definitions/batch/preview',proposal)
+   const out=$('#batch-result')
+   out.innerHTML=batchConfirmation(proposal,comparison)
+   out.scrollIntoView({block:'start'})
+ }
+ return '<h3>Vydání '+version+' · '+rows.length+' položek</h3><div class="grid">'+describe(from)+describe(to)+'</div>'+
+   note('Zadejte pouze doložené hodnoty v cílových jednotkách. Označením řádku potvrzujete kontrolu hodnoty, celé položky, shodné citace a oprávnění. Převod nic nepřepočítá.')+
+   '<form class="stack" novalidate '+bind(invalidate,'input')+' '+bind(compare,'submit')+'>'+inputs+
+   (rows.some(r=>!r.blocked)?'<button>Porovnat vyplněné řádky</button>':'')+'</form><div id="batch-result"></div>'
+}
+function batchConfirmation(proposal,{rows,from,to,stamp,expires}){
+ const save=f=>{
+   const form=new FormData(f)
+   const selected=form.getAll('selected').map(id=>({id,resolution:form.get('resolution-'+id)||''}))
+   if(!selected.length)throw Error('Vyberte alespoň jeden návrh.')
+   for(const s of selected){
+     if(rows.find(r=>r.id===s.id).losses.length&&!s.resolution.trim())throw Error('Vysvětlete řešení ztrát pro položku '+s.id+'.')
+   }
+   return send('/definitions/batch',{proposal,stamp,confirmed:form.has('confirm'),reason:form.get('reason'),selected},'drafts')
+ }
+ const summary=rows.filter(r=>proposal.entries.some(x=>x.id===r.id)).map(r=>{
+   const header='<h3>'+e(r.name)+' · '+e(r.id)+'</h3>'
+   if(r.conflict)return '<div>'+header+note(e(r.conflict))+'</div>'
+   return '<section class="soft stack">'+header+'<p>'+batchDisplay(from,r.before.value)+' → '+batchDisplay(to,r.after.value)+'</p>'+
+     '<small>'+e(r.after.source)+' · '+date(r.after.checkedAt)+'</small>'+
+     (r.losses.length?r.losses.map(s=>'<p class="warning">'+e(s)+'</p>').join('')+
+       text('resolution-'+e(r.id),'Řešení ztrát · '+e(r.id),'text','maxlength="500"'):empty('Porovnání nezjistilo rozdíly v hodnotě ani v nastavení.'))+
+     '<label><input type="checkbox" name="selected" value="'+e(r.id)+'">Převést · '+e(r.id)+'</label></section>'
+ }).join('')
+ return '<form class="stack" '+bind(save,'submit')+'><h3>Náhled dávky</h3>'+summary+
+   (stamp?empty('Porovnání platí do '+date(expires)+'. Každá úprava hodnot vyžaduje nový náhled.')+
+     text('reason','Důvod dávky','text','required maxlength="500"')+
+     '<label><input type="checkbox" name="confirm" required>Potvrzuji výběr a vyřešení ztrát</label>'+
+     '<button class="primary">Vytvořit vybrané návrhy převodu</button>':note('Opravte označené řádky a porovnejte je znovu.'))+'</form>'
+}
+function definitionsPage(){
+ if(!own()&&!state.definitionManager)return note('Pověření ke správě místních polí již neplatí.')
+ const defs=(state.definitions||[]).filter(d=>!d.areaId||!area||d.areaId===area)
+ const areas=options(state.items.filter(i=>i.kind==='area'))
+ const scopeName=d=>d.areaId?areas[d.areaId]:'Globální'
+ const renderForm=d=>{
+   const type=d?.type||'text'
+   const selected=d?d.areaId||'':own()?area:me.areaId
+   const scopes=d?{[selected]:scopeName(d)}:own()?{'':'Globální',...areas}:areas
+   const types=d?{[type]:fieldTypes[type]}:own()?fieldTypes:Object.fromEntries(Object.entries(fieldTypes).filter(([k])=>k!=='scale'))
+   const units=['m','cm','km','min','h','°','%','ks']
+   const update=el=>{
+     const f=el.form
+     for(const label of f.querySelectorAll('[data-types]'))label.hidden=!label.dataset.types.split(' ').includes(el.value)
+     if(el.value==='scale'){f.elements.kind.value='route';f.elements.filter.checked=false;f.elements.areaId.value=''}
+     f.elements.areaId.disabled=el.value==='scale'
+   }
+   return `<form class="stack" ${bind(()=>dirty=true,'input')} ${bind(f=>send('/definitions',definitionRequest(f,d)),'submit')}>
+     ${text('id','ID definice','text','required maxlength="40" pattern="[A-Za-z][A-Za-z0-9_\\-]{0,39}" value="'+e(d?.id)+'" '+(d?'readonly':''))}
+     ${text('label','Popisek pole','text','required maxlength="80" value="'+e(d?.label)+'"')}
+     <label>Platnost pole<select name="areaId" ${type==='scale'?'disabled':''}>${opt(scopes,selected)}</select></label>
+     <label>Typ údaje<select name="type" ${bind(update,'change')}>${opt(types,type)}</select></label>
+     <label data-types="text number date choice multi link" ${type==='scale'?'hidden':''}>Úroveň<select name="kind">${opt(d?{[d.kind]:kinds[d.kind]}:kinds,d?.kind)}</select></label>
+     <label data-types="number" ${type==='number'?'':'hidden'}>Jednotka<select name="unit">${opt(Object.fromEntries(units.map(u=>[u,u])),d?.unit)}</select></label>
+     <label data-types="choice multi scale" ${d?.choices?'':'hidden'}>Hodnoty po řádcích<textarea name="choices" rows="6">${e(d?.choices?.join('\n'))}</textarea></label>
+     <label data-types="scale" ${type==='scale'?'':'hidden'}>Veřejná citace pořadí stupňů<input name="source" value="${e(d?.source)}"><small>Od nejnižšího stupně. Pouze pro cesty se shodnou citací.</small></label>
+     <label data-types="text number date choice multi link" ${type==='scale'?'hidden':''}><input type="checkbox" name="filter" ${d?.filter?'checked':''}>Použít ve filtrech</label>
+     ${text('reason','Důvod nastavení')}
+     <button class="primary">Uložit definici</button>
+     ${d?btn('Zrušit úpravy',()=>go('definitions')):''}
+   </form>`
+ }
+ const edit=d=>{
+   if(!permit())return
+   dirty=false
+   $('#definition-form').innerHTML=panel('Upravit · '+e(d.id),renderForm(d))
+   $('#definition-form input[name=label]').focus()
+ }
+ const retire=d=>{
+   if(!permit())return
+   const reason=prompt('Trvale vyřadit ID '+d.id+'? Uveďte důvod.')
+   if(reason?.trim())return send('/definitions',{retire:true,id:d.id,revision:d.revision,reason})
+ }
+ return '<style>label[data-types][hidden]{display:none}</style><div class="cols">'+panel('Pole a stupnice',
+   note('Změny zde nic nezveřejní. Používané definice jsou uzamčené. Pro jiný typ založte nové ID.')+
+   list(defs.map(d=>row('<strong>'+e(d.label)+'</strong><br>'+e(d.id)+' · v'+d.revision+' · '+kinds[d.kind]+' · '+fieldTypes[d.type]+'<br>'+e(scopeName(d)),
+     own()||d.areaId?btn('Upravit',()=>edit(d))+btn('Vyřadit',()=>retire(d),'danger'):badge('Jen ke čtení')))))+
+   '<div id="definition-form">'+panel('Nová definice',renderForm())+'</div></div>'+batchFields(defs,areas)+fieldDelegation()
+}
+function additionalFields(i){
+ const root=itemArea(i,state.items)
+ const defs=(state.definitions||[]).filter(d=>d.kind===i.kind&&(!d.areaId||d.areaId===root))
+ const scales=defs.filter(d=>d.type==='scale')
+ const scale=scales.find(d=>d.id===i.scale)
+ const apply=d=>{
+   if(i.grade&&!d.choices.includes(i.grade))throw Error('Stávající stupeň do této stupnice nepatří. Nejprve ověřte zápis.')
+   i.scale=d.id;i.gradeOrder=[...d.choices];dirty=true;render()
+ }
+ const options=defs.filter(d=>d.type!=='scale'&&!i.attributes?.some(a=>a.definition.id===d.id))
+ const blank=d=>({definition:d,value:d.type==='multi'?[]:null,source:'',checkedAt:null,verified:false})
+ const add=d=>{
+   (i.attributes??=[]).push(blank(d))
+   dirty=true;render()
+ }
+ const remove=a=>{
+   if(!confirm('Odebrat údaj z návrhu?'))return
+   i.attributes=i.attributes.filter(x=>x!==a)
+   if(!i.attributes.length)delete i.attributes
+   dirty=true;render()
+ }
+ const controls=(i.attributes||[]).map(a=>{
+   const d=a.definition
+   const targets=options.filter(x=>!item(i.id)?.attributes?.some(old=>old.definition.id===x.id))
+   const convert=targets.length&&editor()&&item(i.id)?.attributes?.some(old=>old.definition.id===d.id)?
+     '<label>Nové ID pro '+e(d.label)+'<select id="target-'+e(d.id)+'">'+opt({'':'Vyberte…',
+       ...Object.fromEntries(targets.map(x=>[x.id,x.id+' · '+x.label+' · '+fieldTypes[x.type]]))})+'</select></label>'+
+     btn('Převést údaj',()=>{
+       const target=targets.find(x=>x.id===$('#target-'+d.id).value)
+       if(!target)throw Error('Vyberte novou definici stejné úrovně.')
+       if(dirty)throw Error('Převod začněte samostatně z vydané verze.')
+       i.attributes=i.attributes.map(x=>x===a?blank(target):x)
+       i.checkedAt=null;i.proof='';i.verified=false;dirty=true;render()
+     }):''
+   const title=e(d.label)+(d.unit?' ('+e(d.unit)+')':'')
+   const value=d.type==='multi'?'<fieldset><legend>'+title+'</legend>'+d.choices.map(v=>
+     '<label><input type="checkbox" '+(a.value.includes(v)?'checked':'')+' '+bind(el=>{
+       a.value=el.checked?[...a.value,v]:a.value.filter(x=>x!==v)
+       dirty=true;$('#intake')?.replaceChildren();$('#conversion')?.replaceChildren()
+     },'change')+'>'+e(v)+'</label>').join('')+'</fieldset>':
+     field(a,'value',title,d.type==='choice'?{'':'Bez údaje',...Object.fromEntries(d.choices.map(v=>[v,v]))}:d.type==='link'?'url':d.type)
+   return '<div class="soft stack">'+value+field(a,'source','Citace údaje · shodná s položkou')+
+     field(a,'checkedAt','Datum kontroly údaje','datetime-local')+field(a,'verified','Hodnota ověřena','checkbox')+
+     btn('Odebrat údaj',()=>remove(a),'danger')+convert+'</div>'
+ }).join('')
+ return (scales.length?'<h3>Stupnice z číselníku</h3>'+scales.map(d=>row(e(d.source),
+   btn('Použít · '+e(d.label),()=>apply(d)))).join('')+(scale?field(i,'grade','Vybrat přesný stupeň',
+     {'':'Bez údaje',...Object.fromEntries(scale.choices.map(v=>[v,v]))}):''):'')+
+   (controls||options.length?'<h3>Další údaje</h3>'+controls+options.map(d=>btn('Přidat údaj · '+e(d.label),()=>add(d))).join(''):'')
+}
+function formFields(i){
+ const level=Object.keys(kinds).indexOf(i.kind)
+ const parentKind=Object.keys(kinds)[level-1]
+ const parents=state.items.filter(p=>p.kind===parentKind)
+ const available=Object.keys(kinds).filter((k,n)=>n===0?own():state.items.some(p=>p.kind===Object.keys(kinds)[n-1]))
+ const attrs={area:[],sector:['terrain','orientation'],rock:['height','width','material','inclination','surface','orientation','lat','lon'],route:['grade','scale','length','protection','routeType','orientation','gradeOrder']}[i.kind]
+ return `<div class="grid">
+ ${!i.revision?`<label>Typ<select ${bind(el=>{
+   if(i.attributes?.length){el.value=i.kind;throw Error('Před změnou typu odeberte další údaje.')}
+   i.kind=el.value;i.parentId=null;dirty=true;render()
+ },'change')}>${opt(Object.fromEntries(available.map(k=>[k,kinds[k]])),i.kind)}</select></label>`:
+ '<div>'+badge(kinds[i.kind])+'</div>'}
+ ${level?field(i,'parentId','Nadřazený objekt',{'':'Vyberte…',...options(parents)}):''}
+ ${field(i,'name')}${field(i,'aliases','Aliasy oddělené čárkou')}
+ ${[...attrs,'order'].map(k=>field(i,k,k==='gradeOrder'?'Doložené řazení, oddělte čárkou':label[k],numeric.includes(k)?'number':'text')).join('')}
+ ${i.kind==='rock'?field(i,'visibility','Viditelnost polohy',{'':'Neurčeno',exact:'Přesná',approximate:'Přibližná',hidden:'Skrytá'}):''}
+ </div>${additionalFields(i)}${field(i,'description','Popis','textarea')}
+ <details><summary>Přístup, nástup a sestup</summary>${['access','approach','descent'].map(k=>field(i,k,label[k],'textarea')).join('')}</details>`
+}
+function rules(i){
+ return (i.restrictions||[]).map((r,n)=>`<section class="soft stack"><h3>Omezení ${n+1}</h3>
+ ${field(r,'text','Obsah a rozsah pravidla','textarea')}${field(r,'source')}
+ <div class="grid">${Object.entries({from:'Platí od',until:'Končí v',checkedAt:'Ověřeno',reviewAt:'Další kontrola'}).map(([k,t])=>field(r,k,t,'datetime-local')).join('')}</div>
+ ${field(r,'verified','Ověřeno podle podkladu','checkbox')}${field(r,'conflict','Rozpor mezi zdroji','checkbox')}
+ ${btn('Odebrat pravidlo',()=>{if(confirm('Odebrat pravidlo v tomto návrhu?')){i.restrictions.splice(n,1);dirty=true;render()}},'danger')}</section>`).join('')+
+ btn('＋ Přidat omezení',()=>{(i.restrictions??=[]).push({text:'',source:'',verified:false,conflict:false});dirty=true;render()})
+}
+function preview(i){
+ const summary=rulesSummary(i.restrictions,Date.now(),navigator.onLine&&(!i.expiresAt||Date.parse(i.expiresAt)>Date.now()))
+ return '<div class="preview"><div class="cap">Náhled průvodce</div><h3>'+e(i.name)+'</h3>'+
+ note('Přístup neověřen. Posuďte pravidla všech úrovní.')+
+ summary.entries.map(({rule:r,status,conflict})=>'<div class="soft">'+badge(status)+(conflict?' · Rozpor':'')+'<p>'+e(r.text)+'</p><small>'+e(r.source)+' · Od '+date(r.from)+' · '+(r.until?'Do '+date(r.until):'Konec nejasný')+' · Kontrola do '+date(r.reviewAt)+'</small></div>').join('')+
+ (i.kind==='route'?row('Obtížnost',e(i.grade||'Bez údaje')+' '+e(i.scale||''))+row('Jištění',e(i.protection||'Bez údaje'))+row('Délka',i.length!=null?e(i.length)+' m':'Bez údaje'):'')+
+ (i.attributes||[]).map(a=>row(e(a.definition.label),e(Array.isArray(a.value)?a.value.join(', '):a.value)+' '+e(a.definition.unit))).join('')+
+ '<small>'+e(i.source)+'<br>Kontrola · '+date(i.checkedAt)+'</small></div>'
+}
+function archivedDraft(archived,source=archived){
+ // Older archives can still carry grants. Keep the last warning text and
+ // scope, never verification or attachments from a previous revision.
+ const draft=fromHistory({...source,restrictions:archived.restrictions},archived.revision)
+ for(const key of ['photos','attributes','source','proof','checkedAt','changedAt','expiresAt'])delete draft[key]
+ for(const rule of draft.restrictions||[]){
+   delete rule.source
+   delete rule.checkedAt
+   delete rule.reviewAt
+ }
+ // The registry compares exact JSON. Retain the archive's field order, but
+ // leave cleared values absent from the request until the editor enters them.
+ const order=Object.fromEntries(Object.keys(archived)
+   .filter(key=>!['photos','attributes'].includes(key))
+   .map(key=>[key,archived[key]===null?null:undefined]))
+ return {...order,...draft}
+}
+async function showConversion(i,request){
+ const {stamp,before,after,losses}=await api('/definitions/preview',request)
+ const describe=a=>'<strong>'+e(a.definition.label)+' · '+e(a.definition.id)+'</strong><br>'+
+   fieldTypes[a.definition.type]+' · '+e(JSON.stringify(a.value))+' '+e(a.definition.unit)+
+   '<br><small>'+e(a.source)+' · '+date(a.checkedAt)+'</small>'
+ const submit=f=>{
+   const {reason,resolution,confirmed}=Object.fromEntries(new FormData(f))
+   return send('/drafts',{item:i,reason,conversion:{stamp,resolution,confirmed:!!confirmed}},'drafts')
+ }
+ const container=$('#conversion')
+ container.innerHTML=panel('Kontrola převodu',`<form class="stack" ${bind(submit,'submit')}>
+   ${row('Původní údaj',describe(before))}${row('Nový údaj',describe(after))}
+   ${losses.length?list(losses.map(x=>'<p class="warning">'+e(x)+'</p>'))+
+     text('resolution','Jak jste vyřešili ztráty','text','required maxlength="500"'):empty('Zápis a jednotka zůstávají stejné.')}
+   ${text('reason','Důvod převodu','text','required maxlength="500"')}
+   <label><input type="checkbox" name="confirmed" required>Potvrzuji převod podle podkladu</label>
+   <small>Po uložení bude třeba nezávislé schválení nové revize.</small>
+   <button class="primary">Potvrdit a uložit návrh</button></form>`)
+ container.scrollIntoView({block:'center'})
+}
+function catalog(){
+ if(page==='topo'&&!can('media'))return panel('Fotky a topo',note('Příjem snímků a top není povolen. Registr schvaluje pouze textová data nebo chybí oprávnění k úpravám.'))
+ const active=page==='topo'?filtered().filter(i=>i.kind==='rock'):filtered()
+ if((page==='topo'&&record?.kind!=='rock')||(!dirty&&q&&record?.revision&&item(record.id)&&!active.includes(item(record.id))))replace(active[0])
+ const tree=(parentId)=>scoped().filter(i=>i.parentId===parentId).map(i=>
+   (active.includes(i)||active.some(a=>branch(scoped(),i.id).includes(a))?
+    (active.includes(i)?btn(e(i.name)+' '+e(i.grade||''),()=>go(page,i),i.kind+(record?.id===i.id?' on':'')):'<small>'+e(i.name)+'</small>')+tree(i.id):'')).join('')
+ const left=panel('Strom oblasti',(q?btn('Zrušit hledání',()=>{q='';render()}):'')+
+ '<div class="tree">'+(tree(null)||empty('Nenalezeno.'))+'</div>'+
+ (editor()?'<details><summary>Archiv ('+state.archived.length+')</summary>'+state.archived.map(i=>btn(e(i.name)+' · Obnovit',()=>go('catalog',archivedDraft(i)))).join('')+'</details>':''))
+ const i=record
+ if(!i)return '<div class="cols">'+left+panel('',empty('Vyberte položku ve stromu nebo ji nejprve založte v katalogu.'))+'</div>'
+ const previous=item(i.id)
+ const validate=()=>{
+   if(i.photos?.length&&!can('media'))throw Error('Chybí oprávnění ke zpracování příloh.')
+   validateSubmission(i,state.items,restricted())
+ }
+ const exchanging=previous?.attributes?.some(a=>!i.attributes?.some(b=>b.definition.id===a.definition.id))&&
+   i.attributes?.some(a=>!previous.attributes.some(b=>b.definition.id===a.definition.id))
+ const save=()=>{
+   validate()
+   if(exchanging)return showConversion(i,conversionRequest(previous,i))
+   const reason=prompt('Důvod změny a původ údajů')
+   if(reason?.trim())return send('/drafts',{item:i,reason},'drafts')
+ }
+ const archive=()=>{
+  const length=branch(state.items,i.id).length
+  const reason=prompt('Pozastavit celý podstrom ('+length+' položek)? Uveďte důvod.')
+  if(reason?.trim())return send('/archive',{id:i.id,revision:i.revision,reason},'home')
+ }
+ const body=`<div class="stack"><div class="row"><code>${e(i.id)} / v${e(i.revision)}</code>
+ ${previous&&publisher()?btn('Archivovat',archive,'danger'):''}</div>
+ ${page==='topo'?topo(i):page==='rules'?rules(i):formFields(i)}
+ ${page==='catalog'&&state.archived.some(a=>a.id===i.id)?
+   note('Obnova vyžaduje novou kontrolu omezení, původu a práv. Přílohy a vlastní pole se nepřebírají.')+rules(i):''}
+ <hr><h3>Původ a práva</h3>${restricted()?note('Vydání vyžaduje expiraci a nezávislé schválení v registru pro přesnou podobu veřejné revize a povolené použití.'):''}${field(i,'source','Veřejná citace')}
+ <div class="grid">${['checkedAt','changedAt','expiresAt'].map(k=>field(i,k,label[k],'datetime-local')).join('')}</div>
+ ${licenses(i)}
+ ${editor()&&restricted()&&i.photos?.length?btn('Zobrazit podklad pro registr',()=>{validate();return showIntake(i)})+'<div id="intake"></div>':''}
+ ${exchanging?note('Zadejte novou hodnotu podle podkladu a znovu ověřte zdroj, doklad a čas kontroly. Ostatní změny patří do samostatného návrhu.')+'<div id="conversion"></div>':''}
+ ${editor()?'<div class="tools save">'+btn('Náhled změn',render)+btn(exchanging?'Náhled převodu':'Uložit návrh',save,'primary')+'</div>':empty('Můžete prohlížet, ale nemáte oprávnění k úpravám.')}</div>`
+ return '<div class="triple">'+left+panel(e(i.name||'Nová položka'),body)+'<div class="stack">'+panel('Před vydáním',preview(i))+
+ panel('Rozdíly',differences(previous,i))+ '</div></div>'
+}
+function differences(before,i,live){
+ const show=v=>v==null?'Bez údaje':typeof v==='object'?e(JSON.stringify(v,(k,val)=>k==='src'?'[obraz]':val)):e(v)
+ return list(changed(before,i).map(k=>'<div><strong>'+e(label[k]||k)+'</strong><p>Výchozí · '+show(before?.[k])+'</p>'+
+ (live&&live.revision!==i.revision?'<p>Nyní · '+show(live[k])+'</p>':'')+'<p>Nově · '+show(i[k])+'</p></div>'))
 }
 
-export function reports(c,id) {
-  const filter=select([['','Všechny typy'],['report','Pozorování'],['correction','Opravy']],'',{'aria-label':'Typ hlášení'})
-  const status=select([['','Všechny stavy'],...Object.entries(reportStages)],'',{'aria-label':'Stav případu'})
-  const list=div('list'),detail=div('')
-  function update() {
-    const rows=c.reports.filter(r=>(!filter.value||r.type===filter.value)&&(!status.value||r.status===status.value))
-    const report=rows.find(r=>r.id===id)||rows[0]
-    list.replaceChildren(...rows.map(r=>button([(Object.hasOwn(fields,r.field)?fields[r.field]:r.field)||r.itemId,muted(reportStages[r.status]+' · '+date(r.createdAt))],()=>{
-      id=r.id
-      update()
-    },'entry'+(r===report?' selected':''))))
-    if(!report) return detail.replaceChildren(card(muted('Žádná hlášení ve výběru.')))
-    const target=c.state.items.find(v=>v.id===report.itemId)
-    const field=report.field
-    const previous=target&&Object.hasOwn(fields,field)&&field!=='proof'&&typeof target[field]!=='object'?target[field]:null
-    const state=select(Object.entries(reportStages),report.status)
-    const note=el('textarea',{value:report.comment||'',maxLength:2000})
-    detail.replaceChildren(card(line(h(target?.name||'Položka mimo katalog'),badge(reportStages[report.status])),
-      muted(report.type==='report'?'Pozorování':'Oprava'),warn('Neověřené hlášení · oddělené od veřejného katalogu'),
-      bold(report.reason),muted('Zdroj · '+(report.source||'Bez údaje')),
-      line('Pozorováno',date(report.observedAt)),line('Vloženo',date(report.createdAt)),
-      h((Object.hasOwn(fields,field)?fields[field]:field)||'Popis'),div('grid',div('',muted('V katalogu'),previous??'Bez údaje'),div('',muted('Hlášení'),report.value||'Bez údaje')),
-      label('Rozhodnutí',state),label('Interní odůvodnění',note),
-      button('Uložit rozhodnutí',()=>{
-        if(!note.value.trim()) return notify('Uveďte odůvodnění.',true)
-        c.mutate('/reports/'+report.id,{status:state.value,comment:note.value.trim()},'reports','POST',report.id)
-      },''),c.can('edit')&&target&&button('Otevřít položku k ověření',()=>c.go('catalog',target.id))))
-  }
-  filter.onchange=status.onchange=update
-  update()
-  return [heading('Moderace hlášení'),div('catalog',card(h('Fronta případů'),filter,status,list),detail)]
+async function addPhoto(file){
+ if(!file)return
+ const src=await sanitized(file)
+ photo=(record.photos??=[]).push({id:'P-'+crypto.randomUUID().slice(0,8),src,author:'',license:'',alt:'',proof:'',verified:false,rights:{online:false,offline:false,share:false,print:false},lines:[]})-1
+ dirty=true;line=0;undo=[];render()
+}
+function topo(i){
+ const p=i.photos?.[photo]
+ const add=`<label><input type="checkbox" id="photo-consent" ${bind(el=>$('#upload').disabled=!el.checked,'change')}>Ověřil/a jsem pravost, oprávnění ke zpracování včetně úprav a zákresu i ochranu osob a míst.</label>
+ <label>Nová fotografie<input disabled id="upload" type="file" accept="image/png,image/jpeg" ${bind(el=>{
+   if(!$('#photo-consent').checked){el.value='';throw Error('Nejdříve ověřte práva ke snímku.')}
+   return addPhoto(el.files[0])
+ },'change')}></label>`
+ if(!p)return add
+ const routes=state.items.filter(r=>r.kind==='route'&&r.parentId===i.id)
+ const change=fn=>{undo.push(structuredClone(p.lines));fn();dirty=true;render()}
+ const active=(p.lines??=[])[line]
+ const update=(idx,point)=>change(()=>p.lines[line]=editLine(active,idx,point))
+ const draw=svg=>{
+  if(!active||locked)return
+  const frame=svg.getBoundingClientRect()
+  if(!svg.previousElementSibling.naturalWidth)return
+  update(active.points.length,locatePoint(frame,lastClick))
+ }
+ const pick=idx=>{line=idx;render()}
+ return `<div class="tools">${i.photos.map((v,n)=>btn(e(v.alt||v.id),()=>{photo=n;undo=[];pick(0)},n===photo?'on':'')).join('')}</div>
+ <div class="tools">${btn(zoom?'Celý snímek':'Zvětšit',()=>{zoom=!zoom;render()})}
+ ${btn(locked?'Povolit kreslení':'Zamknout kreslení',()=>{locked=!locked;render()})}
+ ${undo.length?btn('↶ Vrátit krok',()=>{p.lines=undo.pop();pick(0)}):''}</div>
+ <div class="frame ${zoom?'zoom':''}"><div class="sheet"><img alt="${e(p.alt)}" src="${/^data:image\/(png|jpeg);base64,/.test(p.src)?e(p.src):''}">
+ <svg role="img" aria-label="Topo" ${bind(draw)} viewBox="0 0 1000 1000" preserveAspectRatio="none">
+ <g id="lines">${p.lines.map((l,n)=>`<polyline points="${l.points.map(([x,y])=>x*1000+','+y*1000).join(' ')}" fill="none" stroke="${l.verified?'#54ffdb':'#ffb835'}" stroke-width="${line===n?8:5}" stroke-dasharray="${l.verified?'none':'16 6'}"/>${l.points.map(([x,y],j)=>'<circle cx="'+x*1000+'" cy="'+y*1000+'" r="9" stroke="#142822" fill="white"/>'+(j===0?'<text x="'+x*1000+'" y="'+(y*1000-16)+'" font-size="35" stroke="white">'+(n+1)+'</text>':'')).join('')}`).join('')}</g></svg></div></div>
+ <label>Krytí vrstvy<input type="range" min="0" max="100" value="100" ${bind(el=>$('#lines').setAttribute('opacity',el.value/100),'input')}></label>
+ <div class="tools">${p.lines.map((l,n)=>btn(n+1+' · '+e(item(l.routeId)?.name)+' · '+(l.verified?'Ověřeno':'Návrh'),()=>pick(n),n===line?'on':'')).join('')}</div>
+ <div class="tools"><select aria-label="Cesta na této skále" id="route">${opt(options(routes))}</select>
+ ${btn('＋ Přidat linii',()=>{
+ const routeId=$('#route').value
+ if(!routeId)throw Error('Nejprve vydejte cestu na této skále.')
+ if(p.lines.some(l=>l.routeId===routeId))throw Error('Tato cesta již má na snímku linii.')
+ change(()=>{line=p.lines.push({routeId,points:[],verified:false})-1})
+ })}</div>
+ ${active?`<p>Klepněte na snímek nebo zadejte body v procentech od levého horního rohu. Přerušovaná linie není ověřená.</p>
+ ${active.points.map(([x,y],j)=>`<div class="grid">${[x,y].map((v,n)=>`<label>Bod ${j+1} · ${n?'Y':'X'} (%)<input type="number" step=".1" value="${(v*100).toFixed(2)}" ${bind(el=>update(j,n?[x,+el.value/100]:[+el.value/100,y]),'change')}></label>`).join('')}</div>
+ <div class="tools">${j?btn('↑ Výše',()=>change(()=>{active.points.splice(j-1,0,active.points.splice(j,1)[0]);active.verified=false})):''}
+ ${btn('Odebrat bod',()=>update(j,null))}</div>`).join('')}
+ <div class="tools">${btn('Přidat bod',()=>update(active.points.length,[.5,.5]))}
+ ${btn('Odebrat linii',()=>change(()=>{p.lines.splice(line,1);line=0}),'danger')}</div>
+ ${field(active,'verified','Vazbu i průběh linie jsem ověřil/a','checkbox')}`:''}
+ ${field(p,'author','Autor')}${field(p,'license','Licence',{'':'Vyberte licenci','CC0-1.0':'CC0-1.0','CC-BY-4.0':'CC-BY-4.0'})}
+ ${field(p,'source','Citace snímku')}${empty('Oddělte údaje pomocí „ · “. Uveďte autora, držitele a licenci. U CC BY také název, adresu zdroje, odkaz na licenci a změny.')}
+ ${field(p,'takenAt','Pořízení','datetime-local')}${field(p,'alt','Popis fotografie')}${licenses(p)}
+ ${btn('Odebrat snímek',()=>{if(confirm('Odebrat snímek i všechny jeho linie?')){i.photos.splice(photo,1);photo=line=0;undo=[];dirty=true;render()}},'danger')}${add}`
+}
+async function showIntake(data){
+ const output=$('#intake')
+ const items=Array.isArray(data)?data:[data]
+ const checks=await Promise.all(items.map(i=>preflight(i,state.items)))
+ output.innerHTML=note('Obsahuje interní doklady. Pouze pro oprávněného nezávislého kontrolora. Nikdy nezveřejňujte.')+
+  '<label>Interní JSON<textarea readonly rows="4"></textarea></label>'+
+  empty('Otisky jsou pomůckou pro porovnání. Kontrolor musí nezávisle prověřit podklady i přesnou podobu každého výstupu.')+
+  checks.map(c=>'<div class="soft stack"><strong>'+e(c.id)+'</strong>Vstup · intakeSha256<code>'+c.intakeSha256+'</code>'+
+    'Veřejný text · sha256<code>'+c.sha256+'</code>'+
+    c.media.map(m=>'Snímek '+e(m.id)+' · sha256<code>'+m.sha256+'</code>'+
+      (m.lines.length?'Topo · topoSha256<code>'+m.topoSha256+'</code><label>JSON linií · '+e(m.id)+'<textarea readonly>'+e(JSON.stringify(m.lines))+'</textarea></label>':'')).join('')+
+    '</div>').join('')
+ output.querySelector('textarea').value=JSON.stringify(data)
+ output.querySelector('textarea').select()
+}
+function showPayload(i,archived=false){
+ if(restricted()&&archived)return preview(i)
+ const text=reviewPayload(i,state.items)
+ const photos=mediaPayload({...i,expiresAt:text.expiresAt},state.items)
+ return preview(i)+(restricted()?'<details><summary>JSON pro nezávislou kontrolu</summary><p>Ověřte tuto veřejnou podobu a revizi v samostatném registru před vydáním. Každý jiný výběr vyžaduje nové ověření.</p><code>'+e(JSON.stringify(text))+'</code></details>':'')+
+  photos.map(p=>reviewImage(p)+'<details><summary>JSON snímku · '+e(p.id)+'</summary><code>'+e(JSON.stringify(p))+'</code></details>').join('')
+}
+function drafts(){
+ const available=branch([...state.items,...state.archived],area)
+ const archived=state.archived.filter(i=>available.includes(i))
+ const data=state.drafts.filter(d=>!area||available.some(i=>i.id===d.item.id||i.id===d.item.parentId))
+ async function compare(input){
+   const scope={...input,areaId:area}
+   const output=$('#restore-preview')
+   output.replaceChildren()
+   const {rows,stamp,version}=await api('/restore/preview',scope)
+   const save=f=>{
+     const selected=new FormData(f)
+     const ids=selected.getAll('id')
+     if(!ids.length)throw Error('Vyberte položky bez konfliktů.')
+     return send('/restore',{...scope,stamp,ids,confirmed:true,reason:selected.get('reason')})
+   }
+   const value=x=>x==null?'Bez údaje':e(typeof x==='object'?JSON.stringify(x):x)
+   output.innerHTML='<form class="stack" '+bind(save,'submit')+'><h3>'+
+     (input.batchId?'Vrácení dávky '+e(input.batchId):'Obnova archivu')+' · v'+version+'</h3>'+
+     list(rows.map(r=>'<div class="soft"><strong>'+e(r.name)+' · '+e(r.id)+'</strong> · revize '+e(r.revision)+
+       (r.parentId?' · rodič '+e(r.parentId):'')+
+       (r.conflict?note(e(r.conflict)):r.changes.map(c=>'<p>'+e(label[c.field]||c.field)+' · '+value(c.from)+' → '+value(c.to)+'</p>').join('')+
+       '<label><input type="checkbox" name="id" value="'+e(r.id)+'">Obnovit '+e(r.id)+'</label>')+'</div>'))+
+     (rows.some(r=>!r.conflict)?text('reason','Důvod obnovy','text','required maxlength="500"')+
+       '<button class="primary">Vytvořit opravné návrhy</button>':'')+'</form>'
+ }
+ const reset=()=>$('#restore-preview').replaceChildren()
+ const bulk=editor()&&(archived.length||state.batches?.length)?panel('',
+   '<details><summary>Hromadná obnova</summary><div class="stack">'+
+   note('Vzniknou pouze návrhy bez příloh a práv. Znovu doložte původ a oprávnění. Vydávejte od rodičů k potomkům.')+
+   (own()&&state.batches?.length?'<label>Importní dávka<select id="restore-batch" '+bind(reset,'change')+'>'+
+     opt(Object.fromEntries(state.batches.map(x=>[x,x])))+'</select></label>'+
+     btn('Porovnat dávku',()=>compare({batchId:$('#restore-batch').value}))+empty('Pouze vydané změny ve zvolené oblasti.'):'')+
+   (archived.length?'<form class="stack" '+bind(f=>{
+     const archive=new FormData(f).getAll('archive')
+     if(!archive.length||archive.length>100)throw Error('Vyberte 1 až 100 položek.')
+     return compare({archive})
+   },'submit')+'><h3>Archiv · až 100 položek</h3>'+archived.map(i=>
+     '<label><input type="checkbox" name="archive" value="'+e(i.id)+'" '+bind(reset,'change')+'>'+e(i.name)+' · '+e(i.id)+'</label>').join('')+
+     '<button>Porovnat archiv</button></form>':'')+
+   '<div id="restore-preview"></div></div></details>'):''
+ const d=data.find(x=>x.id===selectedDraft)||data[0]
+ const nav=list(data.map(x=>row(btn(e(x.item.name),()=>{selectedDraft=x.id;render()},d===x?'on':''),badge(statuses[x.status]))))
+ if(!d)return bulk+panel('Návrhy',nav)
+ const current=item(d.item.id)
+ const pendingProof=d.restore?.pending
+ const options=actions(me,d).filter(k=>!pendingProof||k!=='submit')
+ const outputs={...rights,export:'Export'}
+ const reproof=f=>{
+   const form=new FormData(f)
+   const utc=k=>new Date(form.get(k)+'Z').toISOString()
+   return send('/drafts/'+d.id+'/reproof',{source:form.get('source'),proof:form.get('proof'),
+     checkedAt:utc('checkedAt'),expiresAt:utc('expiresAt'),verified:form.has('verified'),
+     rights:Object.fromEntries(Object.keys(outputs).map(k=>[k,form.has(k)]))})
+ }
+ const renewal=pendingProof?note('Čeká na nové doložení práv. Zkontrolujte také omezení a platnost rodiče.')+
+   (d.author!==me.username||!editor()?'':d.item.parentId&&!item(d.item.parentId)?
+     note('Nejprve vydejte nadřazený záznam '+e(d.item.parentId)+'.'):
+     '<form class="stack soft" '+bind(reproof,'submit')+'>'+text('source','Nová citace')+text('proof','Nový doklad')+
+     text('checkedAt','Nová kontrola (UTC)','datetime-local')+text('expiresAt','Platnost do (UTC)','datetime-local')+
+     Object.entries(outputs).map(([k,v])=>'<label><input type="checkbox" name="'+k+'" '+(k==='online'?'required':'')+'>'+v+'</label>').join('')+
+     '<label><input type="checkbox" name="verified" required>Ověřil/a jsem původ a práva</label>'+
+     '<button class="primary">Doložit práva</button></form>'):''
+ const groups=reviewGroups(d)
+ const select=!!d.before&&(options.includes('approve')||options.includes('publish'))
+ const selected=new Set()
+ const selectedKeys=()=>groups.filter((_,idx)=>selected.has(idx)).flat()
+ const describe=fields=>fields.map(k=>label[k]||k).join(' + ')
+ const selection=select?`<section class="soft">
+ <h3>${d.status==='approved'?'Vyberte schválená pole k vydání':'Vyberte pole ke schválení'}</h3>
+ ${groups.map((keys,idx)=>'<label><input type="checkbox" '+bind(el=>{
+   if(el.checked)selected.add(idx);else selected.delete(idx)
+   $('#release-preview').innerHTML=selected.size?showPayload(reviewPreview(d,selectedKeys())):empty('Nejdříve vyberte změny.')
+ },'change')+'>'+e(describe(keys))+'</label>').join('')}
+ <small>Provázané změny se vybírají společně. Pro zbylá pole bude třeba vytvořit nový návrh.</small></section>`:''
+ const published=d.publishedFields||d.approvedFields
+ const previewItem=published?reviewPreview(d,published):d.item
+ const labels={submit:'Předat ke kontrole',approve:'Schválit',publish:'Vydat',return:'Vrátit',delete:'Odstranit návrh'}
+ const controls=options.map(k=>btn(labels[k],async()=>{
+   const base='/drafts/'+encodeURIComponent(d.id)
+   if(k==='delete'){if(confirm('Odstranit nevydaný návrh?'))return send(base,{},page,'DELETE');return}
+   const reason=k==='return'?prompt('Důvod vrácení'):''
+   if(k==='return'&&!reason?.trim())return
+   const fields=select&&['approve','publish'].includes(k)?selectedKeys():undefined
+   if(fields&&!fields.length)throw Error('Vyberte změny.')
+   if(k==='publish'&&!confirm('Vydat do průvodce? '+(fields?describe(fields):'Celý záznam')))return
+   await send(base+'/'+k,reason?{reason}:{fields})
+ },k==='delete'||k==='return'?'danger':'primary')).join('')
+ const restore=()=>{
+   const archived=state.archived.find(i=>i.id===d.item.id)
+   if(archived)return go('catalog',archivedDraft(archived,d.item))
+   const old=d.status==='published'||current&&current.revision!==d.item.revision
+   const draft=old?fromHistory(d.item,current?.revision??d.item.revision,current?.photos):structuredClone(d.item)
+   draft.verified=false
+   go('catalog',draft)
+ }
+ return bulk+`<div class="triple">${panel('Verze',nav)}${panel(e(d.item.name),`
+ <div class="stack"><code>${e(d.id)} · ${e(d.author)} · ${e(statuses[d.status])}</code>
+ ${d.restore?badge(d.restore.batchId?'Vrácení dávky '+d.restore.batchId:'Obnova archivu')+renewal:''}
+ <p>${e(d.reason)}</p>${d.comment?note(e(d.comment)):''}
+ ${d.conversion?panel('Převod · '+e(d.conversion.from)+' → '+e(d.conversion.to),
+   (d.conversion.batchId?'<p>Dávka · '+e(d.conversion.batchId)+' · v'+e(d.conversion.version)+'</p>':'')+
+   d.conversion.losses.map(s=>note(e(s))).join('')+'<p>'+e(d.conversion.resolution)+'</p>'):''}
+ ${current&&current.revision!==d.item.revision&&d.status!=='published'?note('Mezitím se změnila vydaná verze. Porovnejte změny a připravte nový návrh.'):''}
+ ${differences(d.before,d.item,current)}
+ ${published?'<p class="soft">'+(d.publishedFields?'Vydáno':'Schváleno')+' · '+e(describe(published))+'</p>':''}
+ ${selection}
+ <div class="tools save">${controls}${editor()&&!pendingProof?btn('Nový návrh z verze',restore):''}</div></div>`)}
+ ${panel('Kontrola obsahu','<div id="release-preview">'+(select?empty('Nejdříve vyberte změny.'):showPayload(previewItem,d.status==='published'))+'</div>')}</div>`
+}
+function privatePhoto(r,base){
+ if(!r.hasPhoto)return ''
+ const read=r.assignee===me.username&&r.photoAuthorized
+ const open=async()=>{
+   const out=$('#case-photo')
+   const reason=$('#photo-reason').value
+   if(!reason)throw Error('Zvolte důvod přístupu.')
+   out.replaceChildren()
+   const {width,height,rgb}=await api(base+'/photo',{revision:r.revision,reason})
+   if(!out.isConnected||document.hidden)return
+   const bytes=atob(rgb)
+   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>640||height>640||
+     bytes.length!==width*height*3)throw Error('Neplatná příloha.')
+   const canvas=document.createElement('canvas')
+   canvas.width=width;canvas.height=height
+   canvas.dataset.casePhoto=''
+   canvas.style.maxWidth='100%'
+   canvas.style.width='100%'
+   canvas.setAttribute('aria-label','Soukromá fotografie k případu')
+   const ctx=canvas.getContext('2d')
+   const img=ctx.createImageData(width,height)
+   for(let i=0,j=0;i<bytes.length;i+=3){
+     img.data[j++]=bytes.charCodeAt(i)
+     img.data[j++]=bytes.charCodeAt(i+1)
+     img.data[j++]=bytes.charCodeAt(i+2)
+     img.data[j++]=255
+   }
+   ctx.putImageData(img,0,0)
+   out.replaceChildren(canvas)
+   const hide=()=>{canvas.width=0;canvas.remove();document.removeEventListener('visibilitychange',hide)}
+   document.addEventListener('visibilitychange',hide)
+   setTimeout(hide,Math.max(0,Math.min(45000,Date.parse(r.photoUntil)-Date.now())))
+ }
+ const erase=()=>{
+   if(confirm('Trvale smazat soukromou fotografii tohoto případu?'))
+     return send(base+'/photo',{revision:r.revision,reason:'privacy'},page,'DELETE')
+ }
+ return '<div class="soft stack"><h3>Soukromá příloha</h3>'+
+   note('Jen pro posouzení tohoto případu. Neukládejte ani nesdílejte. Výmaz nejpozději '+date(r.photoUntil)+'.')+
+   (read?'<label>Důvod přístupu<select id="photo-reason">'+
+     opt({'':'Vyberte…','verify-source':'Ověřit podklad','assess-safety':'Posoudit riziko'})+'</select></label>'+
+     btn('Otevřít soukromou přílohu',open)+'<div id="case-photo"></div>'+
+     btn('Skrýt fotografii',()=>$('#case-photo').replaceChildren()):
+     empty('Čtení musí vlastník výslovně povolit přidělené osobě.'))+
+   btn('Smazat soukromou přílohu',erase,'danger')+'</div>'
 }
 
-export function archive(c) {
-  const source=area?scope([...c.state.items,...c.state.archived],area):c.state.archived
-  const entries=c.state.archived.filter(v=>source.includes(v)).map(v=>card(line(h(v.name),badge(kinds[v.kind])),muted(v.id+' · revize '+v.revision),
-    !canRestore(v,c.state.items)?warn('Nejprve obnovte rodiče.'):c.can('edit')&&button('Připravit obnovu',()=>{
-      const item={...v,proof:'',checkedAt:null,verified:true,rights:{online:false,offline:false,print:false,share:false}}
-      c.go('catalog',null,{item,base:v})
-    })))
-  return [heading('Archiv'),muted('Obnova vyžaduje nový doklad, kontrolu a samostatné vydání.'),entries.length?div('grid',entries):card('Archiv je prázdný.')]
+let caseType=''
+function reports(){
+ const data=state.reports.filter(r=>(!area||scoped().some(i=>i.id===r.itemId))&&(!status||status===r.status)&&
+   (!caseType||caseType===r.type))
+ const r=data.find(x=>x.id===caseId)||data[0]
+ const types={report:'Pozorování',correction:'Návrh opravy'}
+ const categories={safety:'Riziko',access:'Přístup',conditions:'Podmínky',other:'Jiná situace'}
+ const controls='<select aria-label="Stav hlášení" '+bind(el=>{status=el.value;render()},'change')+'>'+opt({'':'Všechny stavy',...queue},status)+'</select>'+
+   '<select aria-label="Druh případu" '+bind(el=>{caseType=el.value;render()},'change')+'>'+opt({'':'Obě fronty',...types},caseType)+'</select>'
+ const nav=controls+list(data.map(x=>row(btn(e(item(x.itemId)?.name||x.itemId),()=>{caseId=x.id;render()},x===r?'on':'')+
+   '<small>'+e(types[x.type])+' · '+date(x.createdAt)+'</small>',badge(queue[x.status])+(x.priority==='urgent'?badge('Naléhavé'):''))))
+ const pane=panel('Fronta hlášení',nav)
+ if(!r)return pane
+ const base='/reports/'+encodeURIComponent(r.id)
+ const header=row(badge(types[r.type]),'<code>'+e(r.id)+'</code>')+
+   row('Pozorováno · '+date(r.observedAt),'Vloženo · '+date(r.createdAt))+
+   row('Revize '+e(r.revision??0),r.updatedAt?e(r.affectedBy)+' · '+date(r.updatedAt):'')+
+   (r.type==='report'?badge(categories[r.category]||'Bez kategorie'):'')
+ const title=e(item(r.itemId)?.name||r.itemId)
+ if(r.unclaimed){
+   const take=()=>send(base,reportChange(r,'assigned','Převzetí případu'))
+   return '<div class="cols">'+pane+panel(title,header+note('Podrobnosti se zobrazí po převzetí.')+
+     btn('Převzít případ',take,'primary'))+'</div>'
+ }
+ const target=item(r.itemId)
+ const workers=state.users.filter(u=>(!u.expiresAt||Date.parse(u.expiresAt)>Date.now())&&
+   (u.role==='owner'||u.role==='moderator'&&branch(state.items,u.areaId).includes(target)))
+ const assignees=Object.fromEntries(workers.map(u=>[u.username,u.username]))
+ const related=state.reports.filter(x=>x.itemId===r.itemId&&x.id!==r.id&&!x.unclaimed)
+ const publications=state.drafts.filter(d=>d.status==='published'&&d.item.id===r.itemId&&
+   d.item.revision+1===target?.revision&&target.revision>r.basis&&d.publishedFields?.includes(r.field)&&
+   String(target[r.field])===r.value)
+ const decide=f=>{
+   const form=new FormData(f)
+   const body=reportChange(r,form.get('status'),form.get('comment'))
+   body.reply=form.get('reply').trim()
+   if(own()){
+     body.assignee=form.get('assignee')
+     if(r.hasPhoto)body.allowPhoto=form.has('allowPhoto')
+   }
+   if(form.has('relatedId'))body.relatedId=form.get('relatedId')
+   if(form.get('publication'))body.publication=form.get('publication')
+   return send(base,body)
+ }
+ const closed=['resolved','rejected'].includes(r.status)
+ return '<div class="cols">'+pane+panel(title,`
+ <form class="stack" ${bind(decide,'submit')}>
+ ${header}
+ <p class="soft">${e(r.reason)}<br><small>${e(r.source)}</small></p>
+ ${r.field?row(e(Object.hasOwn(label,r.field)?label[r.field]:r.field),'Navrženo · '+e(r.value))+row('Nyní v katalogu',e(Object.hasOwn(label,r.field)&&!['rights','photos','attributes','restrictions'].includes(r.field)?(target?.[r.field]??'Bez údaje'):'Porovnejte v katalogu')):''}
+ ${(r.supplements||[]).map(x=>'<p class="soft">Doplněno · '+date(x.at)+'<br>'+e(x.message)+'</p>').join('')}
+ ${privatePhoto(r,base)}
+ ${note('Rozhodnutí nemění vydaný katalog. Oprava vyžaduje samostatný návrh.')}
+ ${own()?'<label>Přidělit<select name="assignee" '+bind(()=>{const box=$('[name=allowPhoto]');if(box)box.checked=false},'change')+'>'+
+    opt({'':'Bez přidělení',...assignees},r.assignee)+'</select></label>'+
+    (r.hasPhoto?'<label><input type="checkbox" name="allowPhoto" '+(r.photoAuthorized?'checked':'')+'>Povolit čtení přílohy přidělené osobě pro tento případ</label>':''):
+    badge('Přiděleno · '+r.assignee)}
+ ${related.length?'<label>Související případ<select name="relatedId">'+opt({'':'Bez propojení',
+   ...Object.fromEntries(related.map(x=>[x.id,types[x.type]+' · '+x.id]))},r.relatedId)+'</select></label>':''}
+ <label>Stav<select name="status">${opt(closed?{assigned:'Znovu otevřít'}:queue,r.status)}</select></label>
+ ${publications.length&&!closed?'<label>Doklad o vydání opravy<select name="publication">'+
+   opt({'':'Bez potvrzení vydání',[publications[0].id]:'Vydaná revize '+target.revision})+'</select></label>':''}
+ ${r.publishedRevision?badge('Oprava vydána · '+r.publishedRevision):''}
+ <label>Odůvodnění · pouze interní<textarea name="comment" maxlength="2000" required>${e(r.comment)}</textarea></label>
+ ${r.reply?'<p>Předchozí zpráva oznamovateli · '+e(r.reply)+'</p>':''}
+ <label>Zpráva oznamovateli<textarea name="reply" maxlength="2000"></textarea></label>
+ <small>Bez interních poznámek a osobních údajů. Při zamítnutí uveďte důvod. Uzavření smaže přílohu.</small>
+ <button class="primary">${closed?'Znovu otevřít':'Zapsat rozhodnutí'}</button></form>`)+'</div>'
 }
 
-export function users(c) {
-  const list=c.state.users.map(v=>{
-    const summary=line(h(v.username),badge(roles[v.role]))
-    if(v.username===c.user.username) return card(summary,muted('Vlastní oprávnění nelze změnit.'))
-    const role=select(Object.entries(roles),v.role)
-    const area=select([['','Zvolte oblast'],...c.state.items.filter(i=>i.kind==='area').map(i=>[i.id,i.name])],v.areaId)
-    function sync(){area.disabled=['disabled','owner'].includes(role.value);area.required=!area.disabled}
-    role.onchange=sync
-    sync()
-    const reason=text('',{required:true,maxLength:500})
-    const cred=credentials()
-    return card(summary,el('form',{className:'stack',onsubmit:e=>{
-      e.preventDefault()
-      if(!confirm('Změnit pověření účtu '+v.username+' na „'+roles[role.value]+'“ a ukončit jeho relace?')) return
-      c.mutate('/roles',{username:v.username,role:role.value,areaId:area.disabled?null:area.value,reason:reason.value.trim(),...cred.take()},'roles')
-    }},label('Role',role),label('Oblast',area),label('Důvod',reason),cred.controls,el('button',{type:'submit'},'Změnit pověření')))
-  })
-  return [heading('Role a přístup'),muted('Založení účtu probíhá odděleně v konzoli. Změnu potvrďte vlastním heslem a novým kódem.'),div('grid',list)]
+function exportView(){
+ if(!can('export'))return panel('Textový export',note('Export není povolen. Registr oprávnění nepokrývá tento výstup.'))
+ const rows=scoped().map(i=>{
+  const ok=exportable(i,state.items)
+  return row('<label><input type="checkbox" name="ids" value="'+e(i.id)+'" '+(ok?'':'disabled')+'>'+e(i.name)+' · '+e(i.id)+'</label>',ok?e(i.source):badge('Chybí oprávnění'))
+ })
+ return panel('Výběr pro textový export',`<form class="stack" ${bind(async f=>{
+  const form=new FormData(f)
+  const ids=form.getAll('ids')
+  if(!ids.length||ids.length>500)throw Error('Vyberte 1 až 500 položek.')
+  if(!confirm('Stáhnout vybrané veřejné položky? Počet · '+ids.length))return
+  const reason=form.get('reason')
+  const password=form.get('password')
+  const otp=form.get('otp')
+  f.reset()
+  const data=await api('/export',{ids,reason,password,otp})
+  const url=URL.createObjectURL(new Blob([exportText(data,ids)],{type:'application/json'}))
+  const link=document.createElement('a')
+  link.download='ROCKFIELD-'+data.version+'.json'
+  link.href=url
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),30000)
+  notify('Staženo · '+data.items.length+' / Vynecháno · '+data.omitted.length)
+ },'submit')}>
+ ${empty('Pouze ověřené položky s oprávněním v celém stromu. Soubor obsahuje veřejné údaje a zdroje, bez příloh a interních dokladů.')}
+ ${list(rows)}
+ ${text('reason','Účel exportu')}${text('password','Vlastní heslo','password')}${text('otp','Nový jednorázový kód')}
+ <button class="primary">Stáhnout JSON</button></form>`)
+}
+function imports(){
+ const columns=async control=>{
+   const output=$('#csv-columns')
+   output.replaceChildren()
+   const {file,sep}=control.form.elements
+   if(!file.files.length)return
+   const input=parseCSV(await readCSV(file.files[0]),sep.value)
+   const suggested=mapHeaders(input.headers)
+   const choices={'':'Vynechat',...labels}
+   output.innerHTML='<h3>Přiřazení sloupců</h3>'+
+     empty('Ověřte cílová pole podle prvních tří řádků. ID je povinné. Nepotřebné sloupce vynechte. Při změně oddělovače se výběr obnoví.')+
+     list(input.headers.map((title,n)=>{
+       const sample=input.rows.slice(0,3).map(cells=>e(cells[n].slice(0,80)||'—')).join(' · ')
+       return '<div class="grid"><div><strong>'+e(title)+'</strong><p><small>'+sample+'</small></p></div>'+
+        '<select name="fieldMap" aria-label="Sloupec '+e(title)+'">'+opt(choices,suggested[n])+'</select></div>'
+     }))
+ }
+ if(!pending)return panel('Zdrojová sada',`<form class="stack" ${bind(parseBatch,'submit')}>
+ ${!can('import')?note('V tomto režimu je povolen jen místní náhled CSV. Po nezávislé kontrole znovu načtěte oprávnění dávky.'):''}
+ ${note('Pouze ověřené údaje s doloženým oprávněním ke zpracování a zveřejnění. Nezahrnujte osobní údaje.')}
+ <div class="grid">${text('id','ID dávky','text','required pattern="[A-Za-z0-9_\\-]+"')}${text('proof','Doklad původu a práv · interní')}
+ ${text('source','Veřejná citace zdroje')}${text('checkedAt','Kontrola (UTC)','datetime-local')}
+ ${text('expiresAt','Expirace (UTC)','datetime-local',restricted()?'required':'')}</div>
+ <label><input type="checkbox" required>Ověřil/a jsem data a oprávnění k příjmu a zobrazení celé sady.</label>
+ <details><summary>Formát souboru</summary>
+ UTF-8, max. 100 řádků a 1 MiB. Vyžaduje se id. Nové záznamy musí obsahovat kind (area, sector, rock, route), name a kromě oblasti parentId. Nadřazená položka už musí být vydaná. Prázdné pole ponechá stávající hodnotu. Zdroj i datum kontroly se převezmou z formuláře.
+ <p>Podporovaná pole</p><code>${Object.keys(labels).join(', ')}</code></details>
+ <div class="tools">${Object.entries({...rights,export:'Právo exportu'}).filter(([k])=>k!=='online').map(([k,t])=>'<label><input type="checkbox" name="'+k+'">'+t+'</label>').join('')}</div>
+ <div class="grid"><label>Oddělovač<select name="sep" ${bind(columns,'change')}><option value=";">Středník</option><option value=",">Čárka</option><option value="&#9;">Tabulátor</option></select></label>
+ <label>Desetinná značka<select name="decimal"><option value=",">Čárka</option><option value=".">Tečka</option></select></label>
+ <label>Jednotky délek<select name="units"><option value="m">Metry</option><option value="cm">Centimetry</option></select></label>
+ ${text('file','Soubor CSV','file','accept=".csv" required '+bind(columns,'change'))}</div>
+ <div id="csv-columns" class="stack" aria-live="polite"></div>
+ <button class="primary">Porovnat s katalogem</button></form>`)
+ const {rows,batchId,table,mapping,settings,chosen}=pending
+ const selection=()=>{
+   const items=selectedItems(rows,[...chosen].sort((a,b)=>a-b).map(row=>({row})))
+   if(!items.length)throw Error('Vyberte alespoň jednu změnu.')
+   for(const i of items)validateSubmission(i,state.items,restricted())
+   return items
+ }
+ const resolve=(row,value)=>{
+   if(value)settings.resolutions.set(row,value==='separate'?{separate:true}:{target:value.slice(3)})
+   else settings.resolutions.delete(row)
+   chosen.clear()
+   pending.rows=reviewRows(table,mapping,state.items,settings)
+   render()
+ }
+ const compare=plan=>{
+   const {row:n,item,id,old,status,message,candidates=[]}=plan
+   const resolution=settings.resolutions.get(n)
+   const pick=bind(el=>{
+     if(el.checked)chosen.add(n);else chosen.delete(n)
+     $('#intake')?.replaceChildren()
+   },'change')
+   const choice=status==='duplicate'&&plan.candidates?'<label>Shoda se záznamem<select '+bind(el=>resolve(n,el.value),'change')+'>'+
+     opt({'':'Vyberte po ověření…',separate:'Samostatná položka',...Object.fromEntries(candidates.map(x=>['id:'+x.id,x.name+' · '+x.id]))})+'</select></label>':''
+   return '<div>'+row(`<label><input type="checkbox" name="selected" ${pick} ${chosen.has(n)?'checked':''} ${['changed','new'].includes(status)?'':'disabled'}>${n-1} · ${e(id)} · ${e(item?.name)}</label>`,badge(states[status]))+
+    (message?note(e(message)):'')+choice+(resolution?btn('Zrušit rozhodnutí o shodě',()=>resolve(n,'')):'')+
+    (item?'<details><summary>Porovnat pole</summary>'+differences(old,item)+'</details>':'')+'</div>'
+ }
+ return panel('Porovnání před importem · '+e(batchId),`
+ <form class="stack" ${bind(async f=>{
+  if(!can('import'))throw Error('Povoleno pouze místní porovnání.')
+  const items=selection()
+  if(confirm('Vytvořit návrhy? Počet položek · '+items.length))await send('/import',{items,batchId,reason:f.elements.reason.value,confirmed:true},'drafts')
+ },'submit')}>
+ ${note('Pouze vybrané řádky se uloží jako neveřejné návrhy. Po změně párování vyberte řádky znovu.')}
+ <details><summary>Přiřazení sloupců</summary>${list(mapping.map((key,n)=>row(e(table.headers[n]),e(labels[key]||'Vynecháno'))))}</details>
+ ${list(rows.map(compare))}
+ ${restricted()?'<div class="tools">'+btn('Zobrazit podklad pro registr',()=>showIntake(selection()))+
+  btn('Ověřit oprávnění dávky',async()=>{
+    const next=await api('/state')
+    if(next.version!==state.version)throw Error('Katalog se změnil. Zrušte dávku, obnovte katalog a porovnejte znovu.')
+    state=next
+    render()
+    notify(can('import')?'Příjem je dostupný. Server ověří každý řádek samostatně.':'Chybí schválení příjmu.')
+  })+'</div><div id="intake"></div>':''}
+ ${text('reason','Důvod importu')}
+ <div class="tools save">${btn('Zrušit dávku',()=>{pending=null;dirty=false;render()})}${!can('import')?note('Pouze místní porovnání. Vytvoření návrhů z CSV je zablokováno.'):'<button class="primary">Vytvořit vybrané návrhy</button>'}</div></form>`)
+}
+async function parseBatch(f){
+ const form=new FormData(f)
+ const {id,proof,source,checkedAt,expiresAt,file,sep,decimal,units}=Object.fromEntries(form)
+ const table=parseCSV(await readCSV(file),sep)
+ const mapping=mapHeaders(table.headers,undefined,form.getAll('fieldMap'))
+ const settings={source,proof,verified:true,checkedAt:new Date(checkedAt+'Z').toISOString(),
+   expiresAt:expiresAt?new Date(expiresAt+'Z').toISOString():undefined,
+   rights:{online:true,offline:form.has('offline'),print:form.has('print'),share:form.has('share'),...(form.has('export')?{export:true}:{})},
+   areaId:area,archived:state.archived,resolutions:new Map(),strict:restricted(),decimal,units}
+ pending={batchId:id,rows:reviewRows(table,mapping,state.items,settings),table,mapping,settings,chosen:new Set()}
+ dirty=true
+ render()
+}
+function users(){
+ const manage=own()?panel('Změnit pověření',`<form class="stack" ${bind(f=>{
+    const data=roleChange(Object.fromEntries(new FormData(f)))
+    f.reset()
+    if(confirm('Změnit přístup pro '+data.username+'? '+roles[data.role]+' · '+(item(data.areaId)?.name||'Bez oblasti')+' · '+(data.expiresAt?date(data.expiresAt):'Bez časového omezení')+'. Aktivní relace skončí.'))return send('/roles',data)
+ },'submit')}>
+ <label>Správce<select required name="username">${opt(Object.fromEntries(state.users.filter(u=>u.username!==me.username).map(u=>[u.username,u.username])))}</select></label>
+ <label>Role<select required name="role">${opt({'':'Vyberte roli',...roles},'')}</select></label>
+ <label>Oblast<select name="areaId">${opt({'':'Vlastník nebo pozastavený účet',...options(state.items.filter(i=>i.kind==='area'))},'')}</select></label>
+ ${text('expiresAt','Konec pověření (UTC) · volitelné','datetime-local','')}
+ ${text('reason','Důvod')}${text('password','Vlastní heslo','password')}${text('otp','Nový jednorázový kód')}
+ <button class="primary">Potvrdit změnu</button></form>`):''
+ return '<div class="cols">'+panel('Přístup ke správě',list((own()?state.users:[me]).map(u=>row(e(u.username),badge(roles[u.role])+' '+e(item(u.areaId)?.name||u.areaId||'')+(u.expiresAt?'<p>'+(Date.parse(u.expiresAt)>Date.now()?'Do ':'Vypršelo ')+date(u.expiresAt)+'</p>':''))))+
+ empty('Nový účet správy lze založit výhradně z místní konzole.'))+manage+'</div>'+fieldAccessPanel()
+}
+const accessLabel={...label,proof:'Interní doklad',verified:'Ověření',visibility:'Viditelnost polohy',
+ position:'Poloha a viditelnost',grade:'Stupeň a stupnice'}
+function fieldAccessPanel(){
+ if(!own()||!state.fieldColumns)return ''
+ const {readable,writable}=state.fieldColumns
+ const staff=state.users.filter(u=>['editor','reviewer','moderator','publisher'].includes(u.role))
+ if(!staff.length)return ''
+ const choose=el=>{
+   const container=$('#field-settings')
+   const user=staff.find(u=>u.username===el.value)
+   if(!user){container.replaceChildren();return}
+   const {username,role,areaId}=user
+   const current=state.fieldPolicies.find(x=>x.username===username)
+   const policy=current?.role===role&&current.areaId===areaId?current.policy:null
+   const revision=current?.revision??0
+   const submit=form=>{
+     const data=new FormData(form)
+     const reset=data.has('reset')
+     const update={username,role,areaId,revision,reset,reason:data.get('reason'),password:data.get('password'),otp:data.get('otp')}
+     if(!reset)for(const k of ['read','write','review'])update[k]=data.getAll(k)
+     if(!confirm((reset?'Obnovit všechna výchozí oprávnění role':'Omezit přístup na zaškrtnutá pole')+' pro '+username+'? Aktivní relace skončí.'))return
+     form.reset()
+     return send('/field-access',update)
+   }
+   const columns=k=>{
+     const canEdit=writable.includes(k)&&['editor','reviewer'].includes(role)
+     const canCheck=writable.includes(k)&&['reviewer','publisher'].includes(role)
+     const control=(name,caption)=>'<label><input type="checkbox" name="'+name+'" value="'+k+'" '+
+       (policy?.[name].includes(k)?'checked':'')+' aria-label="'+caption+' · '+e(accessLabel[k])+'">'+caption+'</label>'
+     return row(e(accessLabel[k]),'<div class="tools">'+control('read','Číst')+
+       (canEdit?control('write','Upravit'):'')+(canCheck?control('review','Schválit'):'')+'</div>')
+   }
+   container.innerHTML=`<form class="stack" ${bind(submit,'submit')}>
+    ${note('Výběr platí pro celou oblast včetně potomků. Ostatní pole, média, úkoly, obnova i vydání budou nedostupné. Pro úpravu nebo schválení zaškrtněte i čtení.')}
+    ${list(readable.filter(k=>role!=='moderator'||k!=='proof').map(columns))}
+    ${current?.policy?'<label><input type="checkbox" name="reset">Zrušit omezení a obnovit výchozí oprávnění role</label>':''}
+    ${text('reason','Důvod omezení polí','text','required maxlength="500"')}
+    ${text('password','Heslo pro změnu polí','password','required autocomplete="current-password"')}
+    ${text('otp','Kód pro změnu polí','text','required autocomplete="one-time-code"')}
+    <button class="primary">Uložit přístup k polím</button></form>`
+ }
+ return panel('Oprávnění podle polí',list(state.fieldPolicies.filter(x=>x.policy).map(x=>
+   row('<strong>'+e(x.username)+' · v'+x.revision+'</strong>',badge(x.areaId))))+
+   '<label>Účet pro přístup k polím<select '+bind(choose,'change')+'>'+opt({'':'Vyberte účet…',
+   ...Object.fromEntries(staff.map(u=>[u.username,u.username+' · '+roles[u.role]+' · '+u.areaId]))})+
+   '</select></label><div id="field-settings"></div>')
 }
 
-export function history(c) {
-  const list=div('list')
-  const input=text('',{type:'search',placeholder:'Akce, datum, správce, ID, důvod…','aria-label':'Filtrovat historii'})
-  function refresh() {
-    list.replaceChildren(...c.state.audit.filter(a=>fold([auditLabel(a.action),a.action,a.actor,a.target,a.reason,a.at,date(a.at)].join(' ')).includes(fold(input.value)))
-      .map(a=>div('',line(bold(auditLabel(a.action)),date(a.at)),muted([a.actor,a.target,a.reason].filter(Boolean).join(' · ')))))
-    if(!list.childElementCount) list.append('Žádné události.')
-  }
-  input.oninput=refresh
-  refresh()
-  return [heading('Historie změn'),card(input,list)]
+// Only the explicitly returned subset enters these views. No full-row preview, history or media.
+function renderLimited(){
+ const drafts=page==='drafts'
+ const heading=page==='security'?'Zabezpečení':drafts?'Návrhy':'Katalog'
+ const content=page==='security'?securityPage():drafts?limitedDrafts():limitedCatalog()
+ shell.innerHTML=`<nav aria-label="Správa">${brand}${btn('Katalog',()=>go('catalog'),drafts||page==='security'?'':'on')}
+   ${me.role!=='moderator'?btn('Návrhy',()=>go('drafts'),drafts?'on':''):''}</nav>
+   <div><header>${badge(roles[me.role]+' · '+me.areaId)}
+   ${btn('Zabezpečení',showSecurity)}
+   ${btn('Obnovit',()=>{if(permit()){dirty=false;return reload()}})}
+   ${btn('Odhlásit',async()=>{if(permit()){try{await api('/logout',{})}finally{login()}}})}</header>
+   <main class="stack"><h1>${heading}</h1>
+   ${note('Omezený přístup. Vidíte jen svěřená pole. Údaje o přístupu a omezeních ověřte samostatně.')}
+   ${content}</main></div>`
 }
-
-const root=document.querySelector('#app')
-const api=createApi()
-const sections={
-  home:['Přehled',overview],
-  catalog:['Katalog',catalog],
-  rules:['Omezení',catalog],
-  photos:['Fotografie a topo',catalog],
-  drafts:['Návrhy a revize',drafts],
-  reports:['Moderace',reports,'moderate'],
-  import:['Import',batch,'import'],
-  export:['Export',exportView,'roles'],
-  archive:['Archiv',archive],
-  roles:['Role a přístup',users,'roles'],
-  audit:['Historie změn',history,'audit']
+const itemLabel=i=>e(kinds[i.kind])+' · '+e(i.name||i.id)
+function limitedCatalog(){
+ const tree=list(state.items.map(i=>btn(itemLabel(i),()=>go('catalog',i),i.id===record?.id?'on':'')))
+ const i=record
+ if(!i)return panel('Položky',tree)
+ const policy=state.fieldPolicy
+ const write=policy.write.flatMap(k=>state.fieldGroups[k]||[k])
+ const controls=policy.read.flatMap(k=>state.fieldGroups[k]||[k]).map(k=>{
+   if(!write.includes(k))return row(e(accessLabel[k]),i[k]==null?'Bez údaje':e(typeof i[k]==='object'?JSON.stringify(i[k]):i[k]))
+   const type=k==='visibility'?{'':'Neurčeno',exact:'Přesná',approximate:'Přibližná',hidden:'Skrytá'}:
+     numeric.includes(k)?'number':k==='description'?'textarea':'text'
+   return field(i,k,accessLabel[k],type)
+ })
+ const save=()=>{
+   const changes=Object.fromEntries(changed(item(i.id),i).filter(k=>write.includes(k)).map(k=>[k,i[k]]))
+   if(!Object.keys(changes).length)throw Error('Nejdříve změňte povolený údaj.')
+   const reason=prompt('Důvod změny a původ údajů')
+   if(reason?.trim())return send('/drafts',{item:{id:i.id,revision:i.revision},changes,reason},'drafts')
+ }
+ return '<div class="cols">'+panel('Položky',tree)+panel(itemLabel(i),'<div class="stack">'+badge(i.id+' · v'+i.revision)+
+   (controls.join('')||empty('Bez přidělených polí.'))+(write.length?btn('Uložit návrh',save,'primary'):'')+'</div>')+'</div>'
 }
-let user,state,page,area,dirty=false,busy=false,idle,query=''
-function can(ability) {return allowed(user?.role,ability)}
-function visible(key) {
-  if(state.restricted!==false&&['photos','import','export'].includes(key)) return false
-  return can(sections[key][2]||'read') && (user.role!=='moderator'||['home','catalog','reports','rules'].includes(key))
+function limitedDrafts(){
+ if(!state.drafts.length)return panel('Návrhy',empty('Žádné dostupné návrhy.'))
+ return state.drafts.map(d=>{
+   const base='/drafts/'+d.id
+   const review=reviewGroups(d).filter(group=>group.every(k=>d.reviewable.includes(k)))
+   const submit=f=>{
+     const fields=new FormData(f).getAll('group').flatMap(n=>review[Number(n)])
+     if(!fields.length)throw Error('Vyberte změnu ke schválení.')
+     return send(base+'/approve',{fields})
+   }
+   const choices=review.length?'<form class="stack" '+bind(submit,'submit')+'>'+review.map((group,n)=>
+     '<label><input type="checkbox" name="group" value="'+n+'">Schválit · '+e(group.map(k=>accessLabel[k]).join(' + '))+'</label>').join('')+
+     '<button class="primary">Schválit vybraná pole</button></form>':''
+   const controls=d.editable&&['draft','returned'].includes(d.status)?'<div class="tools">'+
+     (d.status==='draft'?btn('Předat ke kontrole',()=>send(base+'/submit',{}),'primary'):'')+
+     btn('Odstranit návrh',()=>{if(confirm('Odstranit nevydaný návrh?'))return send(base,{},'drafts','DELETE')},'danger')+'</div>':''
+   return panel(itemLabel(d.item),badge(statuses[d.status])+differences(d.before,d.item)+choices+controls)
+ }).join('')
 }
-function login() {
-  clearTimeout(idle)
-  user=state=page=area=undefined
-  query=''
-  dirty=false
-  const name=text('',{autocomplete:'username',required:true,autofocus:true})
-  const cred=credentials()
-  const form=el('form',{onsubmit:e=>{
-    e.preventDefault()
-    perform(async()=>{
-      user=await api.login({username:name.value.trim(),...cred.take()})
-      area=user.areaId||''
-      await load('home')
-    })
-  }},el('header',{},brand()),div('stack',div('kicker','Redakční přístup'),el('h1',{},'Správa průvodce'),
-    label('Uživatelské jméno',name),cred.controls,
-    el('button',{type:'submit'},'Přihlásit se'),
-    muted('Použijte aktuální šestimístný kód ze správcovské konzole.'),
-    el('a',{href:'/'},'Přejít do průvodce')))
-  root.replaceChildren(div('login',form))
+function audit(){
+ const rows=state.audit.filter(a=>(!auditAction||a.action===auditAction)&&[a.actor,a.action,a.target,a.reason].some(s=>s?.toLowerCase().includes(auditQuery.toLowerCase())))
+ const select=Object.fromEntries(state.audit.map(a=>[a.action,a.action]))
+ const controls=`<form class="tools" ${bind(f=>{
+   auditQuery=f.elements.filter.value.trim()
+   auditAction=f.elements.kind.value
+   render()
+ },'submit')}>
+ <label>Hledat v auditu<input type="search" name="filter" value="${e(auditQuery)}"></label>
+ <label>Činnost<select name="kind">${opt({'':'Všechny činnosti',...select},auditAction)}</select></label>
+ <button class="primary">Filtrovat</button>${btn('Vyčistit',()=>{auditQuery=auditAction='';render()})}</form>`
+ return panel('Protokol vydání a přístupů',controls+empty('Záznamů · '+rows.length)+list(rows.map(a=>row('<code>'+e(a.actor)+' · '+e(a.action)+' · '+e(a.target)+'</code><p>'+e(a.reason)+'</p>',date(a.at)))))
 }
-function logout(message) {
-  const request=api.logout()
-  login()
-  document.querySelector('#notice').hidden=true
-  if(message) notify(message)
-  request.catch(()=>notify('Zde jste odhlášeni. Ukončení relace na serveru se nepodařilo potvrdit.',true))
+function mergePage(){
+ const data=state.merging
+ if(!data||data.version!==state.version)return note('Obnovte přehled před dalším rozhodnutím.')
+ const ids=new Set(data.eligibleIds)
+ const records=scoped().filter(r=>ids.has(r.id))
+ const form=pending??={source:'',target:'',reason:''}
+ const source=item(form.source)
+ const targets=source?state.items.filter(x=>ids.has(x.id)&&x.kind===source.kind&&
+   x.parentId===source.parentId&&x.id!==source.id):[]
+ const describe=id=>ids.has(id)?item(id).name+' · '+id:id
+ const choices=rows=>Object.fromEntries(rows.map(x=>[x.id,kinds[x.kind]+' · '+describe(x.id)]))
+ const reason=()=>{
+   if(!form.reason.trim())throw Error('Uveďte důvod rozhodnutí.')
+   return form.reason.trim()
+ }
+ const compare=async entry=>{
+   const {source,target}=entry||form
+   if(!source||!target)throw Error('Vyberte dva různé záznamy.')
+   const preview=await api('/merges',{action:'preview',version:data.version,source,target})
+   pending={source,target,reason:'',preview,entry}
+   render()
+ }
+ const decide=(entry,action,title)=>{
+   const {id,revision,fingerprint}=entry
+   const why=reason()
+   if(confirm(title+' · '+entry.source+' → '+entry.target+'?'))
+     return send('/merges',{id,revision,fingerprint,action,version:data.version,reason:why})
+ }
+ const pick=panel('Vybrat dvojici',note('Sloučení zachová obě původní ID, jejich obsah a odkazy. Položky musí mít shodný typ i rodiče. Shodu musí doložit registr a potvrdit jiný vlastník.')+
+   (records.length?'<div class="stack"><label>Duplicitní záznam<select '+bind(el=>{
+     pending={source:el.value,target:'',reason:''};render()
+   },'change')+'>'+opt({'':'Vyberte záznam',...choices(records)},form.source)+'</select></label>'+
+     '<label>Hlavní záznam<select '+bind(el=>{
+       pending={source:form.source,target:el.value,reason:''};render()
+     },'change')+'>'+opt({'':'Vyberte cíl',...choices(targets)},form.target)+'</select></label>'+
+     (source&&!targets.length?empty('Tento záznam nemá přípustný protějšek.'):btn('Porovnat záznamy',()=>compare()))+'</div>':
+     empty('Ve výběru nejsou ověřené podklady.')))
+ const {preview:p,entry}=form
+ const fields={...label,id:'ID',kind:'Typ',revision:'Revize',rights:'Oprávnění',visibility:'Poloha',position:'Poloha',verified:'Ověřeno'}
+ const value=x=>x==null?'Bez údaje':e(typeof x==='object'?JSON.stringify(x):String(x))
+ function review(){
+   if(!p)return ''
+   const {descendants,collections,packages,topo,tasks,drafts,reports}=p.impact
+   const submit=()=>{
+     const why=reason()
+     if(confirm('Předat porovnanou dvojici ke schválení?'))
+       return send('/merges',{action:'submit',version:data.version,source:p.source,target:p.target,fingerprint:p.fingerprint,reason:why})
+   }
+   const action=p.conflicts.length?note('Rozpor vyžaduje opravu a novou kontrolu podkladů · '+
+     p.conflicts.map(k=>e(fields[k]||k)).join(', ')):
+     !entry?btn('Předat ke schválení',submit,'primary'):
+     entry.fingerprint!==p.fingerprint?note('Podklady se změnily. Zamítněte návrh a porovnejte znovu.'):
+     entry.author===me.username?empty('Čeká na jiného vlastníka.'):
+     btn('Potvrdit sloučení',()=>decide(entry,'approve','Potvrdit sloučení'),'primary')
+   const diff=p.fields.filter(x=>x.different).map(x=>'<div class="soft"><strong>'+e(fields[x.key]||x.key)+
+     '</strong><div class="grid"><div>'+value(x.left)+'</div><div>'+value(x.right)+'</div></div></div>')
+   return panel('Rozdíly a dopady','<div class="stack">'+
+     '<div class="grid"><strong>Původní · '+e(describe(p.source))+' · r'+p.sourceRevision+'</strong>'+
+     '<strong>Hlavní · '+e(describe(p.target))+' · r'+p.targetRevision+'</strong></div>'+diff.join('')+
+     empty('Beze změny · '+p.fields.filter(x=>!x.different).map(x=>e(fields[x.key]||x.key)).join(', '))+
+     '<p>Potomci · '+descendants+' · Linie topo · '+topo+' · Kolekce · '+collections+' · Balíčky · '+packages+
+     '<br>Úkoly · '+tasks+' · Rozpracované návrhy · '+drafts+' · Hlášení · '+reports+'</p>'+
+     '<code>'+e(p.fingerprint)+'</code>'+action+'</div>')
+ }
+ const history=data.cases.map(record=>{
+   const {id,source,target,version,fingerprint}=record
+   const title={pending:'Čeká na schválení',active:record.effective?'Sloučeno':'Vazba pozastavena',rejected:'Zamítnuto',revoked:'Odvoláno'}
+   const unresolved=record.status==='pending'
+   return row('<strong>'+e(describe(source))+' → '+e(describe(target))+'</strong><br>'+badge(title[record.status])+
+     ' · v'+version+' · r'+record.revision+' · '+date(record.updatedAt)+
+     '<details><summary>Identifikace pro nezávislou kontrolu</summary><code>'+
+     e(JSON.stringify({id,source,target,version,fingerprint}))+'</code></details>',
+     '<div class="tools">'+(unresolved&&version===data.version&&ids.has(source)&&ids.has(target)?
+       btn('Porovnat návrh',()=>compare(record)):'')+
+     (unresolved?btn('Zamítnout návrh',()=>decide(record,'reject','Zamítnout návrh'),'danger'):'')+
+     (record.status==='active'?btn('Zrušit sloučení',()=>decide(record,'revoke','Zrušit sloučení'),'danger'):'')+'</div>')
+ })
+ return '<div class="stack">'+pick+
+   panel('Rozhodnutí','<label>Důvod rozhodnutí<input maxlength="500" value="'+e(form.reason)+'" '+
+     bind(el=>form.reason=el.value,'input')+'></label>')+review()+panel('Historie sloučení',list(history))+'</div>'
 }
-function resetTimer() {
-  clearTimeout(idle)
-  if(user) idle=setTimeout(()=>logout('Relace skončila po nečinnosti.'),15*60*1000)
+function collectionPage(){
+ const data=state.editorial
+ if(!data||data.version!==state.version)return note('Katalog se změnil. Obnovte přehled před další úpravou.')
+ const eligible=new Set(data.routeIds)
+ const names={published:'Vydáno',revoked:'Odvoláno',stale:'Starší verze',blocked:'Pozastaveno'}
+ const headings={areaIds:'Oblast',sectorIds:'Sektor',rockIds:'Skála',grades:'Stupeň',routeTypes:'Typ lezení'}
+ const grade=([scale,value])=>value?[scale||'Stupnice neověřena',value].join(' · '):'Bez údaje'
+ const describe=(key,value)=>key==='grades'?grade(value):key==='routeTypes'?value||'Bez údaje':
+   (item(value)?.name||'Nedostupné')+' · '+value
+ const model=entry=>({id:entry?.id||0,revision:entry?.revision||0,reason:'',
+   mode:entry?.selection?.conditions?'conditions':'ids',ids:[...entry?.selection?.ids||[]],
+   conditions:structuredClone(entry?.selection?.conditions||(area?{areaIds:[area]}:{}))})
+ const edit=entry=>{if(permit()){dirty=false;pending=model(entry);render()}}
+ const draft=pending??=model()
+ const change=fn=>{fn();dirty=true;delete draft.preview;render()}
+ const reason=()=>{
+   if(!draft.reason.trim())throw Error('Uveďte důvod změny kolekce.')
+   return draft.reason.trim()
+ }
+ const withdraw=entry=>{
+   const why=reason()
+   if(permit()&&confirm('Odvolat kolekci '+entry.id+'?'))
+     return send('/collections',{action:'revoke',id:entry.id,revision:entry.revision,version:data.version,reason:why})
+ }
+ const summary=panel('Správa kolekcí',empty('Kolekce jsou společné pro celý katalog. Vydání nezmění soukromé předvolby ani seznamy.')+
+   '<label>Důvod změny kolekce<input maxlength="500" value="'+e(draft.reason)+'" '+bind(el=>draft.reason=el.value,'input')+'></label>'+
+   list(data.collections.map(entry=>row('<strong>Kolekce '+entry.id+' · revize '+entry.revision+'</strong><br>'+
+     badge(names[entry.status])+' · katalog v'+entry.version+(entry.ids?' · cest '+entry.ids.length:''),
+     '<div class="tools">'+(data.available?btn('Upravit kolekci',()=>edit(entry)):'')+
+       (entry.status==='revoked'?'':btn('Odvolat kolekci',()=>withdraw(entry),'danger'))+'</div>'))))
+ if(!data.available||!eligible.size)return summary+empty('Žádné schválené cesty k výběru.')
+ const describeRoute=id=>{
+   const r=item(id)
+   return r&&eligible.has(id)?r.name+' · '+item(r.parentId)?.name+' · '+id:'Nedostupné · '+id
+ }
+ const move=(i,step)=>change(()=>draft.ids.splice(i+step,0,...draft.ids.splice(i,1)))
+ const arrow=(i,step)=>'<button type="button" aria-label="Posunout '+e(item(draft.ids[i]).name)+(step<0?' nahoru':' dolů')+
+   '" '+bind(()=>move(i,step))+'>'+(step<0?'↑ Nahoru':'↓ Dolů')+'</button>'
+ const manual=()=>{
+   const available=scoped().filter(r=>eligible.has(r.id)&&!draft.ids.includes(r.id))
+   const choose=available.length?'<label>Cesta do kolekce<select id="collection-route">'+
+     opt(Object.fromEntries(available.map(r=>[r.id,describeRoute(r.id)])))+'</select></label>'+
+     btn('Přidat cestu',()=>change(()=>draft.ids.push($('#collection-route').value))):empty('Další cesty ve zvolené oblasti nejsou k dispozici.')
+   return choose+list(draft.ids.map((id,i)=>row((i+1)+'. '+e(describeRoute(id)),
+     '<div class="tools">'+(i?arrow(i,-1):'')+(i+1<draft.ids.length?arrow(i,1):'')+
+       btn('Odebrat',()=>change(()=>draft.ids.splice(i,1)))+'</div>')))
+ }
+ const conditions=()=>empty('V jedné skupině stačí shoda s jednou volbou. Mezi skupinami platí všechny podmínky současně.')+
+   Object.entries(data.options).map(([field,choices])=>'<fieldset><legend>'+headings[field]+'</legend>'+
+     choices.map(value=>{
+       const values=draft.conditions[field]||[]
+       const index=values.findIndex(v=>JSON.stringify(v)===JSON.stringify(value))
+       return '<label><input type="checkbox" '+(index>=0?'checked':'')+' '+bind(()=>change(()=>{
+         if(index>=0)values.splice(index,1)
+         else values.push(value)
+         if(values.length)draft.conditions[field]=values
+         else delete draft.conditions[field]
+       }),'change')+'>'+headings[field]+' · '+e(describe(field,value))+'</label>'
+     }).join('')+'</fieldset>').join('')
+ const request=()=>({id:draft.id,revision:draft.revision,version:data.version,selection:{[draft.mode]:draft[draft.mode]}})
+ const preview=async()=>{
+   draft.preview=await api('/collections',{...request(),action:'preview'})
+   render()
+ }
+ const publish=()=>{
+   const why=reason()
+   if(confirm('Vydat zobrazený výběr cest?'))return send('/collections',{...request(),action:'publish',hash:draft.preview.hash,reason:why})
+ }
+ const d=draft.preview
+ const diff=(title,ids)=>'<p>'+title+' · '+(ids.length?ids.map(id=>e(describeRoute(id))).join(', '):'žádné')+'</p>'
+ const result=d?panel('Změna počtu cest · '+d.previousCount+' → '+d.ids.length,
+   diff('Přidané',d.added)+diff('Odebrané',d.removed)+diff('Jiná pozice',d.moved)+
+   '<div class="preview" role="region" aria-label="Mobilní náhled"><strong>Mobilní náhled</strong>'+
+   note('Přístup a omezení neověřeny')+(d.ids.map(id=>{
+     const r=item(id)
+     return row(e(r.name)+'<br><small>'+e(item(r.parentId).name)+'</small>',badge(grade([r.scale,r.grade])))
+   }).join('')||empty('Žádné cesty neodpovídají výběru.'))+'</div>'+
+   (d.ids.length?btn('Vydat kolekci',publish,'primary'):' ')):empty('Náhled a rozdíly se zobrazí po výběru.')
+ const form=panel(draft.id?'Úprava kolekce '+draft.id:'Nová kolekce','<div class="stack">'+
+   '<label>Způsob výběru<select '+bind(el=>change(()=>draft.mode=el.value),'change')+'>'+
+   opt({ids:'Ručně řazené cesty',conditions:'Podle podmínek'},draft.mode)+'</select></label>'+
+   (draft.mode==='ids'?manual():conditions())+btn('Připravit náhled',preview)+
+   (draft.id?btn('Nová kolekce',()=>edit()):'')+'</div>')
+ return '<div class="stack">'+summary+'<div class="grid">'+form+result+'</div></div>'
 }
-for(const type of ['pointerdown','keydown']) window.addEventListener(type,resetTimer)
+function offline(){
+ function regions(d){
+   if(!d)return ''
+   const modes={text:'Text a pravidla',photos:'Text, pravidla a fotografie',topo:'Text, pravidla, fotografie a topo'}
+   const labels={prepared:'Připraveno',issued:'Vydáno',revoked:'Odvoláno',stale:'Starší verze',blocked:'Pozastaveno'}
+   const areas=scoped().filter(i=>i.kind==='area'&&i.rights.offline)
+   const act=(title,action,edition)=>btn(title,async()=>{
+     const reason=$('#region-reason').value.trim()
+     if(!reason)throw Error('Uveďte důvod změny balíčku.')
+     const body={action,reason,version:d.version}
+     if(edition){
+       if(!confirm(title+' · '+(edition.name||edition.id)+' · v'+edition.version+'?'))return
+       Object.assign(body,{id:edition.id,hash:edition.hash})
+     }else{
+       const areaIds=Array.from(shell.querySelectorAll('input[name="region"]:checked'),x=>x.value)
+       if(!areaIds.length)throw Error('Vyberte alespoň jednu oblast.')
+       const mode=$('#region-mode').value
+       Object.assign(body,{areaIds,withMedia:mode!=='text',withTopo:mode==='topo'})
+     }
+     await send('/packages/regions',body)
+   },action==='revoke'?'danger':'primary')
+   const prepare=d.withdrawn||state.version!==d.version?
+     note('Příprava vyžaduje aktuální přehled a platnou distribuci.'):
+     !areas.length?empty('Ve výběru nejsou vydané oblasti s právem offline.'):
+     '<fieldset><legend>Oblasti pro balíček</legend>'+areas.map(i=>
+       '<label><input type="checkbox" name="region" value="'+e(i.id)+'">'+e(i.name)+' · '+e(i.id)+'</label>').join('')+
+       '</fieldset><label>Obsah balíčku<select id="region-mode">'+opt(modes,'text')+'</select></label>'
+   const history=(d.regions||[]).map(r=>{
+     const mode=r.withTopo?'topo':r.withMedia?'photos':'text'
+     const content=r.name?'<strong>'+e(r.name)+'</strong><br>'+modes[mode]+
+       '<p>Položky · '+e(r.count)+' · Fotografie · '+e(r.photos)+' · Linie · '+e(r.lines)+'</p>'+
+       '<p>Manifest · '+e(r.bytes)+' B · Přílohy · '+e(r.mediaBytes)+' B<br>Další kontrola · '+date(r.reviewAt)+'</p>'+
+       empty('Vynecháno podle výběru vrstev a práv včetně rodičů · položky '+e(r.omitted)+' · fotografie '+e(r.omittedPhotos)):
+       '<code>'+e(r.id)+'</code>'
+     return row(content+'<details><summary>Otisk vydání</summary><code>'+e(r.hash)+'</code></details>',
+       '<div class="stack">'+badge(labels[r.status])+'v'+e(r.version)+' · '+date(r.prepared)+
+       (r.status==='prepared'?act('Vydat výběr','issue',r):'')+
+       (r.status==='revoked'?'':act(r.status==='prepared'?'Zrušit přípravu':'Odvolat vydání','revoke',r))+'</div>')
+   })
+   return panel('Oblastní balíčky · v'+e(d.version),'<div class="stack">'+
+     empty('Sestavení je neveřejné. Před vydáním ověřte rozsah a otisk. Při změně verze sestavte výběr znovu. Mapa není součástí balíčku.')+
+     prepare+'<label>Důvod změny balíčku<input id="region-reason" maxlength="500"></label>'+
+     (!d.withdrawn&&d.version===state.version&&areas.length?act('Sestavit výběr','prepare'):'')+
+     list(history)+'</div>')
+ }
+ return '<div class="stack">'+(can('packages')?packages()+regions(distribution):'')+panel('Pokrytí offline · verze '+e(state.version),empty('Přehled vydaných položek podle práv k uložení v telefonu. Nezobrazuje soukromé výběry uživatelů.')+
+ list(scoped().map(i=>row(e(i.name)+'<br><small>Expirace · '+date(i.expiresAt)+'</small>',badge(i.rights.offline?'Právo offline':'Pouze online')+' '+btn('Práva',()=>go('catalog',i))))))+'</div>'
+}
+function packages(){
+ const d=distribution
+ if(!d)return panel('Distribuce katalogu',empty('Bez načteného stavu. Použijte Obnovit.'))
+ const stateLabel=d.paused?'Pozastaveno':d.withdrawn?'Staženo z nabídky':d.count?'V nabídce':'Prázdný balíček'
+ const action=(title,operation)=>btn(title,async()=>{
+   const data=packageRequest(d,operation,$('#package-reason').value)
+   if(operation!=='verify'&&!confirm(title+' pro všechny oblasti a všechna zařízení při dalším spojení?'))return
+   await send('/packages',data)
+ },operation==='pause'?'danger':'primary')
+ return panel('Distribuce katalogu · v'+e(d.version),`<div class="stack">
+ ${note('Zásah se týká všech oblastí včetně online katalogu. Změny se na odpojeném zařízení projeví až po spojení.')}
+ ${row(badge(stateLabel),'Položky · '+e(d.count))}
+ ${row('Velikost · '+e(d.bytes)+' B','Média · '+e(d.mediaBytes)+' B')}
+ ${row('Další kontrola',date(d.reviewAt))}
+ <details><summary>Otisk a poslední změny</summary><code>${e(d.hash)}</code>
+ ${list(d.history.map(h=>row('v'+e(h.version),e(h.id))))}</details>
+ <label>Důvod zásahu<input id="package-reason" maxlength="500" required></label>
+ <div class="tools">${action('Prověřit balíček','verify')}${d.paused?action('Obnovit distribuci','resume'):action('Pozastavit distribuci','pause')}</div>
+ </div>`)
+}
+let lastClick
+for(const type of ['click','submit','change','input']){
+ shell.addEventListener(type,async event=>{
+   const target=event.target.closest('[data-'+type+']')
+   if(!target)return
+   if(type==='submit')event.preventDefault()
+   if(type==='click')lastClick={clientX:event.clientX,clientY:event.clientY}
+   if(busy)return
+   try{
+     const result=callbacks[target.dataset[type]](target)
+     if(result?.then){
+       busy=true;shell.inert=true
+       try{await result}finally{
+         busy=false;shell.inert=false
+         if(focusAfter?.isConnected)focusControl(focusAfter)
+         focusAfter=null
+       }
+     }
+   }catch(err){
+     if(err.status===401)login()
+     if(err.status===409&&record){
+       const live=await api('/state').catch(()=>null)
+       if(live){state=live;render()}
+     }
+     const scope=target.closest('form,.stack')||target
+     notify(err.message,true,scope.querySelector(invalidFields)||event.submitter||target)
+   }
+ })
+}
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=true}})
-window.addEventListener('pageshow',event=>{if(event.persisted&&user)logout()})
-window.addEventListener('offline',()=>notify('Bez spojení nelze vydávat ani ukládat. Ověření přístupu není aktuální.',true))
-
-async function perform(task,propagate=false) {
-  if(busy) return
-  busy=true
-  root.inert=true
-  try {
-    await task()
-  } catch(error) {
-    if(error.status===401||user&&!state) login()
-    const msg=error.status===401?'Přístup vypršel nebo přihlašovací údaje nejsou platné.':
-      error.status===409?'Stav na serveru se změnil. Obnovte data a porovnejte změny.':
-      error.status===403?'Pro tuto akci nemáte oprávnění.':
-      error instanceof TypeError||error.name==='TimeoutError'?'Ověřte spojení a před opakováním zkontrolujte stav na serveru.':error.message
-    notify(msg,true)
-    if(propagate) throw Error(msg)
-  } finally {busy=false;root.inert=false}
-}
-async function load(key,id) {
-  const session=user
-  const snapshot=await api.request('/state')
-  if(!user||session!==user) return
-  state=snapshot
-  if(!user.areaId && !state.items.some(i=>i.kind==='area'&&i.id===area)) area=''
-  resetTimer()
-  render(key,id)
-}
-function mutate(path,body,key,method='POST',id) {
-  return perform(async()=>{
-    if(!navigator.onLine) throw Error('Bez připojení nelze provést změnu.')
-    const response=await api.request(path,body,method)
-    if(!user) return
-    dirty=false
-    await load(key,id||response.id)
-    notify(path==='/drafts'?'Návrh uložen. Nyní ho můžete předat ke kontrole.':'Změna je uložená.')
-  })
-}
-function exportView(c) {
-  const purpose=text('',{required:true,maxLength:500})
-  const cred=credentials()
-  const chosen=new Set()
-  const preview=div('stack')
-  const download=button('Stáhnout ověřený výběr',()=>{},'')
-  const rows=tree(c.items).map(item=>{
-    const pick=checkbox(item.name+' · '+item.id)
-    const control=pick.querySelector('input')
-    control.disabled=!item.rights?.export
-    control.onchange=()=>{
-      if(control.checked) chosen.add(item.id)
-      else chosen.delete(item.id)
-      preview.replaceChildren(muted('Vybráno · '+chosen.size))
-    }
-    return line(pick,control.disabled?badge('Chybí právo k exportu','amber'):badge(kinds[item.kind]))
-  })
-  const form=el('form',{className:'stack',onsubmit:event=>{
-    event.preventDefault()
-    if(chosen.size<1||chosen.size>500||!purpose.value.trim()) return notify('Vyberte 1 až 500 položek a uveďte účel.',true)
-    const ids=[...chosen]
-    perform(async()=>{
-      const result=await api.request('/export',{ids,reason:purpose.value.trim(),...cred.take()})
-      if(!user) return
-      if(result.items.some(v=>!chosen.has(v.id)||v.proof||v.photos||!v.rights?.export)) throw Error('Neplatný obsah odpovědi.')
-      download.onclick=()=>{
-        const href=URL.createObjectURL(new Blob([JSON.stringify({version:result.version,items:result.items},null,2)],{type:'application/json'}))
-        el('a',{href,download:'rockfield-'+result.version+'.json'}).click()
-        setTimeout(()=>URL.revokeObjectURL(href),1000)
-        preview.replaceChildren(muted('Výběr byl předán prohlížeči.'))
-      }
-      preview.replaceChildren(h('Výsledek kontroly'),muted('Vynecháno · '+result.omitted.length),
-        ...result.items.map(v=>line(v.name,muted(v.source))),...(result.items.length?[download]:[]))
-    })
-  }},label('Účel přenosu',purpose),cred.controls,el('button',{type:'submit'},'Prověřit a připravit JSON'))
-  return [heading('Export katalogu'),warn('Bez obrazů a neveřejných dokladů. Server prověří oprávnění celé hierarchie.'),
-    div('grid',card(h('Výběr položek'),rows),card(h('Nové ověření vlastníka'),form,preview))]
-}
-function batch(c) {
-  const box=card()
-  box.addEventListener('change',c.dirty)
-  mountImport(box,{records:state.items,archived:state.archived,onSubmit:(items,meta)=>perform(async()=>{
-    for(const entry of items) validate(entry,state.items)
-    await api.request('/import',importBody(items,meta))
-    if(!user) return
-    dirty=false
-    const session=user
-    const next=await api.request('/state')
-    if(session===user) state=next
-  },true)})
-  return [heading('Import katalogu',button('Přejít na revize',()=>go('drafts'))),
-    muted('Vlastník porovnává dávku s celou databází bez ohledu na výběr oblasti.'),box]
-}
-function leave() {return !dirty||confirm('Opustit rozpracovanou úpravu bez uložení?')}
-function go(key,id,override) {
-  if(!leave()) return
-  if(page!==key) query=''
-  render(key,id,override)
-}
-function render(key,id,override) {
-  if(!visible(key)) key='home'
-  page=key
-  dirty=false
-  const items=scope(state.items,area)
-  const ids=new Set(items.map(i=>i.id))
-  const c={user,state,items,can,go,mutate,dirty:()=>{dirty=true},
-    get query(){return query},set query(value){query=value},
-    drafts:state.drafts.filter(d=>!area||ids.has(d.item.id)||ids.has(d.item.parentId)||d.item.id===area||d.id===id),
-    reports:state.reports.filter(r=>!area||ids.has(r.itemId))}
-  const nav=el('nav',{'aria-label':'Správa'})
-  Object.keys(sections).filter(visible).forEach((k,i)=>{
-    const tab=button([el('span',{},String(i+1).padStart(2,'0')),sections[k][0]],()=>go(k),key===k?'current':'')
-    if(k===key) tab.setAttribute('aria-current','page')
-    nav.append(tab)
-  })
-  const menu=el('aside',{},el('header',{},brand(),div('kicker','Správa průvodce')),nav,
-    el('footer',{},user.username,div('kicker',roles[user.role]),button('Odhlásit se',()=>{if(leave())logout()},'plain')))
-  const areas=state.items.filter(v=>v.kind==='area').map(v=>[v.id,v.name])
-  const picker=select([['','Všechny oblasti'],...areas],area,{'aria-label':'Oblast',disabled:!!user.areaId})
-  picker.onchange=()=>{
-    if(!leave()){picker.value=area;return}
-    area=picker.value
-    query=''
-    render(key)
-  }
-  const header=div('topbar split',row(button('Nabídka',()=>{menu.classList.toggle('open');window.scrollTo(0,0)},'secondary toggle'),picker),
-    row(div('kicker','Vydání '+state.version),button('Obnovit data',()=>{if(leave())perform(()=>load(key,id))})))
-  const view=sections[key][1]
-  const content=view===catalog?catalog(c,key,id,override):view(c,id)
-  if(state.restricted!==false&&['home','drafts'].includes(key)) content.splice(1,0,warn('Vydání vyžaduje externí kontrolu původu a práv. Server nepovoluje import, export ani obrazové podklady.'))
-  root.replaceChildren(div('shell',menu,div('',header,el('main',{},content))))
-  document.title=sections[key][0]+' · ROCKFIELD'
-  window.scrollTo(0,0)
-}
 login()

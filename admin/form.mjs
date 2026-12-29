@@ -1,3 +1,272 @@
+export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+})[c])
+const fold = text => String(text).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+export const matches = (i,q) => [i.id,i.name,i.source,i.grade,...(i.aliases||[])].some(v=>v && fold(v).includes(fold(q)))
+export const changed = (a,b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b)])]
+  .filter(key=>key!=='revision' && JSON.stringify(a?.[key] ?? null)!==JSON.stringify(b[key] ?? null))
+
+// Review choices mirror the server. Never split the evidence from the proposed changes.
+const provenance=['source','proof','verified','checkedAt','changedAt','expiresAt','rights']
+const atomic=[['grade','scale','gradeOrder'],['lat','lon','visibility'],['parentId','photos','restrictions']]
+export function reviewGroups(draft){
+  if(!draft.before)return []
+  const fields=changed(draft.before,draft.item)
+  if(!fields.length)return []
+  const allowed=group=>draft.status!=='approved'||group.every(k=>draft.approvedFields?.includes(k))
+  if(fields.some(k=>provenance.includes(k)))return allowed(fields)?[fields]:[]
+  const groups=[]
+  for(const field of fields){
+    if(groups.some(g=>g.includes(field)))continue
+    const keys=atomic.find(g=>g.includes(field))||[field]
+    groups.push(keys.filter(k=>fields.includes(k)))
+  }
+  return groups.filter(allowed)
+}
+export function reviewPreview(draft,fields){
+  if(!draft.before)return draft.item
+  const preview=structuredClone(draft.before)
+  for(const key of fields)preview[key]=draft.item[key]
+  return preview
+}
+
+export function reviewPayload(item,items=[]){
+  const copy=structuredClone(item)
+  copy.revision+=1
+  delete copy.proof
+  let node=item,end=Infinity
+  for(let n=0;n<4&&node;n++){
+    if(node.expiresAt)end=Math.min(end,Date.parse(node.expiresAt))
+    node=items.find(i=>i.id===node.parentId)
+  }
+  if(Number.isFinite(end))copy.expiresAt=new Date(end).toISOString()
+  if(end<=Date.now()){
+    delete copy.attributes
+    for(const k of ['photos','lat','lon','access','approach','descent','protection','description'])delete copy[k]
+    copy.restrictions=(copy.restrictions||[]).map(r=>({...r,verified:false}))
+  }
+  if(copy.rights.export===false)delete copy.rights.export
+  for(const key of ['surface','inclination','width','terrain','routeType','order'])if(copy[key]==null)delete copy[key]
+  if(copy.visibility==='approximate'&&Number.isFinite(copy.lat)){
+    copy.lat=Number(copy.lat.toFixed(2))
+    copy.lon=Number(copy.lon.toFixed(2))
+  }else if(copy.visibility!=='exact'){
+    delete copy.lat
+    delete copy.lon
+  }
+  delete copy.photos
+  return copy
+}
+export function exportable(item,items){
+  let node=item
+  for(let n=0;n<4;n++){
+    if(node?.rights?.export!==true||node.expiresAt&&!(Date.parse(node.expiresAt)>Date.now()))return false
+    if(!node.parentId)return node.kind==='area'
+    node=items.find(i=>i.id===node.parentId)
+  }
+  return false
+}
+export function mediaPayload(item,items){
+  const now=Date.now()
+  const valid=i=>!i.expiresAt||Date.parse(i.expiresAt)>now
+  if(!valid(item)||!item.rights?.online)return []
+  const routes=new Set(items.filter(r=>r.kind==='route'&&r.parentId===item.id&&valid(r)).map(r=>r.id))
+  return (item.photos||[]).filter(p=>p.verified&&p.rights?.online).map(({proof,...rest})=>({
+    ...rest,lines:(rest.lines||[]).filter(l=>l.verified&&routes.has(l.routeId))
+  }))
+}
+async function digest(value){
+  const data=new TextEncoder().encode(JSON.stringify(value))
+  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data))
+  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+}
+export async function preflight(item,items){
+  const text=reviewPayload(item,items)
+  const photos=mediaPayload({...item,expiresAt:text.expiresAt},items)
+  if(photos.length!==(item.photos?.length??0))throw Error('Ověřte expiraci a práva všech příloh i rodičů.')
+  const media=[]
+  for(const p of photos){
+    const lines=p.lines.map(l=>({...l,revision:items.find(r=>r.id===l.routeId).revision}))
+    media.push({id:p.id,sha256:await digest(p),topoSha256:await digest(lines),lines})
+  }
+  return {id:item.id,intakeSha256:await digest(item),sha256:await digest(text),media}
+}
+
+export function validateSubmission(item,items,strict){
+  validate(item)
+  for(const a of item.attributes||[]){
+    if(a.verified!==true||a.source!==item.source||!(instant(a.checkedAt)<=instant(item.checkedAt))||
+      a.value==null||a.value===''||Array.isArray(a.value)&&!a.value.length)
+      throw Error('Doplňte hodnotu, ověření, shodnou citaci a kontrolu nejpozději při ověření položky.')
+  }
+  const now=Date.now()
+  if(!(instant(item.checkedAt)<=now)||item.changedAt&&!(instant(item.changedAt)<=instant(item.checkedAt)))
+    throw Error('Ověřte datum kontroly a změny zdroje.')
+  if((strict||item.expiresAt)&&!(instant(item.expiresAt)>now))throw Error('Uveďte budoucí expiraci.')
+  if(item.lat!=null&&(item.kind!=='rock'||!item.visibility))throw Error('Bod patří ke skále a vyžaduje viditelnost.')
+  for(const rule of item.restrictions||[]){
+    if(rule.verified)readRule(rule,duration(rule),now)
+  }
+  const routes=items.filter(r=>r.kind==='route'&&r.parentId===item.id&&(!r.expiresAt||instant(r.expiresAt)>now))
+  for(const photo of item.photos||[]){
+    const clean=validateTopo(photo,routes)
+    if(clean.lines.some(l=>!l.verified))throw Error('Ověřte každou linii, nebo ji z návrhu odstraňte.')
+    if(Object.keys(uses).some(k=>clean.rights[k]&&!item.rights[k]))
+      throw Error('Práva snímku překračují oprávnění položky.')
+    const citation=photo.source?.split(' · ')||[]
+    if(!['CC0-1.0','CC-BY-4.0'].includes(clean.license)||!citation.includes(clean.license)||!citation.includes(clean.author))
+      throw Error('Do veřejné citace snímku uveďte autora a licenci oddělené znaky „ · “.')
+  }
+}
+export function exportText({version,items},ids){
+  if(!Number.isSafeInteger(version)||!Array.isArray(items)||!items.length||
+    items.some(i=>!ids.includes(i.id)||i.rights?.export!==true||i.proof!=null||i.photos?.length))
+    throw Error('Export je prázdný nebo obsahuje nepovolený výstup. Zkontrolujte oprávnění.')
+  return JSON.stringify({version,items},null,2)
+}
+
+export function branch(items,id) {
+  if(!id) return items
+  const allowed=new Set([id])
+  for(let n=0;n<3;n++) for(const item of items) if(allowed.has(item.parentId)) allowed.add(item.id)
+  return items.filter(i=>allowed.has(i.id))
+}
+
+export const numeric = ['lat','lon','height','width','length','inclination','order']
+// Only reinstate facts. Media and proof belong to a particular revision.
+export function fromHistory(item,revision,currentPhotos){
+  const next=structuredClone(item)
+  next.revision=revision
+  next.verified=false
+  next.checkedAt=null
+  next.proof=''
+  next.rights={online:false,offline:false,print:false,share:false}
+  if(next.kind==='rock')next.photos=structuredClone(currentPhotos||[])
+  if(next.restrictions)for(const r of next.restrictions)r.verified=false
+  for(const a of next.attributes||[])a.verified=false
+  return next
+}
+
+export function definitionRequest(form,previous){
+  const {id,label,kind,type,unit,choices,source,filter,reason,areaId}=Object.fromEntries(new FormData(form))
+  const revision=previous?.revision??0
+  const definition={id:id.trim(),label:label.trim(),kind,type,filter:!!filter,revision:revision+1}
+  if(areaId)definition.areaId=areaId
+  if(type==='number')definition.unit=unit
+  if(['choice','multi','scale'].includes(type))definition.choices=choices.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
+  if(type==='scale'){
+    definition.source=source.trim()
+    definition.kind='route'
+    definition.filter=false
+  }
+  return {definition,revision,reason}
+}
+
+export function itemArea(item,items){
+  for(let n=0;n<4&&item;n++){
+    if(item.kind==='area')return item.id
+    item=items.find(i=>i.id===item.parentId)
+  }
+}
+
+export function conversionRequest(previous,item){
+  const old=previous?.attributes||[],next=item.attributes||[]
+  const removed=old.filter(a=>!next.some(b=>a.definition.id===b.definition.id))
+  const added=next.filter(a=>!old.some(b=>a.definition.id===b.definition.id))
+  if(!removed.length||!added.length)return
+  if(removed.length!==1||added.length!==1)throw Error('Převádějte jednotlivé údaje samostatně.')
+  return {id:item.id,revision:item.revision,from:removed[0].definition.id,attribute:added[0],checkedAt:item.checkedAt}
+}
+
+export function validate(item) {
+  if(!/^[A-Za-z0-9_-]+$/.test(item.id)||!item.name?.trim()||!item.source?.trim()) throw Error('Doplňte platné ID, název a původ.')
+  if(item.kind!=='area'&&!item.parentId) throw Error('Vyberte nadřazený objekt.')
+  if(!item.rights?.online) throw Error('Chybí oprávnění k zobrazení.')
+  if(item.demo!==false||item.verified!==true||!item.proof?.trim()||!Number.isFinite(Date.parse(item.checkedAt)))throw Error('Chybí ověřený původ, doklad nebo datum kontroly.')
+  for(const key of numeric) if(item[key]!=null && !Number.isFinite(item[key])) throw Error('Hodnota musí být číslo.')
+  if(['length','height','width'].some(k=>item[k]<0)) throw Error('Rozměry nesmí být záporné.')
+  if((item.lat==null)!==(item.lon==null)||Math.abs(item.lat)>90||Math.abs(item.lon)>180) throw Error('Doplňte platnou dvojici souřadnic.')
+  for(const r of item.restrictions||[]) {
+    if(!r.text?.trim()||!r.source?.trim()) throw Error('Omezení vyžaduje text a zdroj.')
+    if(r.from && r.until && Date.parse(r.from)>=Date.parse(r.until)) throw Error('Neplatné trvání omezení.')
+  }
+  for(const photo of item.photos||[]) for(const line of photo.lines||[]) {
+    if(!line.routeId||line.points.length<2) throw Error('Linie vyžaduje cestu a alespoň dva body.')
+  }
+}
+export function reviewImage(photo){
+  if(!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(photo.src))return ''
+  const lines=photo.lines||[]
+  const overlay=lines.map((l,n)=>{
+    const points=l.points.map(([x,y])=>x*1000+','+y*1000).join(' ')
+    const [x,y]=l.points[0]
+    return `<polyline points="${points}" fill="none" stroke="${l.verified?'#54ffdb':'#ffb835'}" stroke-width="8" stroke-dasharray="${l.verified?'none':'16 6'}"/><text x="${x*1000}" y="${y*1000}" font-size="38" stroke="white">${n+1}</text>`
+  }).join('')
+  return `<div class="frame"><div class="sheet"><img alt="${esc(photo.alt)}" src="${esc(photo.src)}"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none">${overlay}</svg></div></div>
+  ${lines.map((l,n)=>'<p>'+(n+1)+' · '+esc(l.routeId)+' · '+(l.verified?'Ověřeno':'Návrh')+'</p>').join('')}`
+}
+
+export function locatePoint({left,top,width,height},{clientX,clientY}) {
+  if(!(width>0&&height>0))throw Error('Snímek není připravený.')
+  return [(clientX-left)/width,(clientY-top)/height]
+}
+export function editLine(line,index,point) {
+  if(point && (point.length!==2||point.some(v=>!Number.isFinite(v)||v<0||v>1))) throw Error('Bod mimo snímek.')
+  const points=line.points.slice()
+  points.splice(index,1,...(point?[point]:[]))
+  return {...line,points,verified:false}
+}
+
+const headers=new Set(['id','kind','name','parentId','source','description','scale','grade','protection','orientation','material','routeType','access','descent','visibility',...numeric])
+export function readCSV(text,sep) {
+  const rows=[]
+  let row=[],cell='',quote=false
+  for(let i=0;i<=text.length;i++) {
+    const c=text[i]??'\n'
+    if(c==='"') {
+      if(quote && text[i+1]==='"'){cell+='"'; i++}
+      else quote=!quote
+    } else if(!quote && (c===sep||c==='\n')) {
+      row.push(cell.trim())
+      cell=''
+      if(c==='\n'){
+        if(row.some(Boolean)) rows.push(row)
+        row=[]
+      }
+    } else cell+=c
+  }
+  if(quote||rows.length<2||rows.length>101) throw Error('Očekáváme 1 až 100 řádků s hlavičkou a uzavřenými uvozovkami.')
+  const keys=rows.shift()
+  if(!keys.includes('id')||new Set(keys).size!==keys.length||keys.some(k=>!headers.has(k)))throw Error('Chybí id, sloupec se opakuje nebo není povolený.')
+  return rows.map((cells,n)=>{
+    if(cells.length!==keys.length||!cells[keys.indexOf('id')])throw Error('Chyba počtu polí nebo ID na řádku '+(n+2))
+    const result={}
+    cells.forEach((v,i)=>{
+      if(!v)return
+      if(/^[=+@]/.test(v)||(/^[-]/.test(v)&&!numeric.includes(keys[i])))throw Error('Nepovolený začátek buňky.')
+      result[keys[i]]=numeric.includes(keys[i])?Number(v.replace(',','.')):v
+    })
+    return result
+  })
+}
+export function compare(rows,items) {
+  return rows.map(row=>{
+    const before=items.find(i=>i.id===row.id)
+    const item={revision:0, demo:false, parentId:null, rights:{online:true,offline:false,print:false,share:false},...before,...row}
+    let error
+    try {
+      validate(item)
+      if(!['area','sector','rock','route'].includes(item.kind))throw Error('Chybí druh')
+      if(rows.some(r=>r!==row&&r.id===row.id))throw Error('Duplicitní ID')
+      if(before && (item.parentId!==before.parentId||item.kind!==before.kind))throw Error('Změna rodiče či typu')
+      if(!changed(before,item).length)throw Error('Beze změny')
+      if([...items,...rows].some(i=>i.id!==item.id&&i.parentId===item.parentId&&fold(i.name)===fold(item.name)))throw Error('Možná duplicita')
+    } catch(e){error=e.message}
+    return {item,before,blocked:!!error,error}
+  })
+}
+export const selectRows = (rows, indexes) => [...new Set(indexes)].map(i=>rows[i]).filter(Boolean)
+
 // v1 has no duration discriminator. Keep the explicit permanent designation
 // visible to every client rather than inferring it from a missing end.
 const permanent = 'Trvalé omezení · '
@@ -84,156 +353,6 @@ export function readRule(draft, mode, now = Date.now()) {
   return rule
 }
 
-function element(tag, text, className) {
-  const el = document.createElement(tag)
-  if (text) el.textContent = text
-  if (className) el.className = className
-  return el
-}
-
-function action(text, style, handler) {
-  const button = element('button', text, style)
-  button.type = 'button'
-  button.addEventListener('click', handler)
-  return button
-}
-
-function format(time) {
-  return Number.isFinite(instant(time)) ? time.replace('T', ' ').replace(/(:00)?(\.000)?Z$/, ' UTC') : 'Bez údaje'
-}
-
-function preview(root, rows) {
-  const online = navigator.onLine !== false
-  const { entries, status, conflict } = rulesSummary(rows, Date.now(), online)
-  const panel = element('section', '', status === unknown ? 'warning' : 'card')
-  panel.append(element('strong', 'Náhled průvodce · ' + status))
-  if (!online) panel.append(element('p', 'Bez připojení. Ověřte aktuální stav u zdroje.'))
-  if (!entries.length) panel.append(element('p', 'Omezení nejsou doložena. Ověřte přístup u zdroje.'))
-  if (conflict) panel.append(element('p', 'Rozpor v podkladech. Prověřte všechny dotčené zdroje.'))
-  for (const { rule, status, conflict } of entries) {
-    const end = duration(rule) === 'permanent' ? 'bez konce' : format(rule.until)
-    panel.append(
-      element('p', (conflict ? 'Rozpor · ' : '') + status + ' · ' + (rule.text || 'Popis chybí')),
-      element('div', 'Od ' + format(rule.from) + ' do ' + end),
-      element('div', 'Zdroj · ' + (rule.source || 'Bez údaje')),
-      element('div', 'Kontrola · ' + format(rule.checkedAt) + ' / další · ' + format(rule.reviewAt))
-    )
-  }
-  root.replaceChildren(panel)
-}
-
-export function mountRules(root, { initial = [], onChange = () => {} } = {}) {
-  const forms = element('div')
-  const sample = element('div')
-  sample.setAttribute('aria-live', 'polite')
-  const rows = []
-  function refresh() {
-    preview(sample, rows.map(row => row.draft()))
-  }
-  function changed() {
-    refresh()
-    onChange()
-  }
-
-  function add(rule = {}) {
-    const box = element('fieldset', '', 'card')
-    const heading = element('legend', 'Omezení')
-    const grid = element('div', '', 'grid')
-    function field(container, label, value, type = 'text') {
-      const holder = element('label', label)
-      const input = element(type === 'textarea' || type === 'select' ? type : 'input')
-      if (input.tagName === 'INPUT') input.type = type
-      if (type === 'checkbox') input.checked = value === true
-      else if (type === 'datetime-local') {
-        input.step = 'any'
-        input.value = value?.replace(/Z$/, '') ?? ''
-      } else input.value = value ?? ''
-      holder.append(input)
-      container.append(holder)
-      return input
-    }
-    const text = field(box, 'Místo, činnost a obsah omezení', rule.text?.replace(/^Trvalé omezení · /, ''), 'textarea')
-    text.placeholder = 'Doložené místo, činnost a rozsah pravidla'
-    const source = field(box, 'Veřejná citace zdroje', rule.source)
-    const mode = field(box, 'Trvání podle zdroje', '', 'select')
-    mode.add(new Option('Konec není znám', 'unknown'))
-    mode.add(new Option('Dočasné', 'temporary'))
-    mode.add(new Option('Trvalé podle dokladu', 'permanent'))
-    mode.value = duration(rule)
-    box.append(grid)
-    const from = field(grid, 'Platí od (UTC)', rule.from, 'datetime-local')
-    const until = field(grid, 'Do (UTC, bez koncového okamžiku)', rule.until, 'datetime-local')
-    const checkedAt = field(grid, 'Poslední kontrola (UTC)', rule.checkedAt, 'datetime-local')
-    const reviewAt = field(grid, 'Další kontrola do (UTC)', rule.reviewAt, 'datetime-local')
-    const flags = element('div', '', 'row')
-    const conflict = field(flags, 'Rozpor zdrojů', rule.conflict, 'checkbox')
-    const verified = field(flags, 'Podklady ověřeny', rule.verified, 'checkbox')
-    function sync() {
-      until.disabled = mode.value !== 'temporary'
-      verified.disabled = conflict.checked || mode.value === 'unknown'
-      if (verified.disabled) verified.checked = false
-    }
-    sync()
-    function timestamp(input) {
-      return input.value ? input.value + 'Z' : null
-    }
-    const row = {
-      heading,
-      mode,
-      draft: () => ({
-        text: (mode.value === 'permanent' ? permanent : '') + text.value,
-        source: source.value,
-        from: timestamp(from), until: until.disabled ? null : timestamp(until),
-        checkedAt: timestamp(checkedAt), reviewAt: timestamp(reviewAt),
-        conflict: conflict.checked, verified: verified.checked
-      })
-    }
-    box.addEventListener('input', event => {
-      if (event.target !== verified) verified.checked = false
-      sync()
-      changed()
-    })
-    const remove = action('Odebrat z návrhu', 'danger', () => {
-      if (!window.confirm('Odebrat toto omezení z návrhu? Před vydáním bude potřeba kontrola.')) return
-      rows.splice(rows.indexOf(row), 1)
-      box.remove()
-      rows.forEach((item, index) => { item.heading.textContent = 'Omezení ' + (index + 1) })
-      addButton.focus()
-      changed()
-    })
-    flags.append(remove)
-    box.append(flags)
-    rows.push(row)
-    heading.textContent = 'Omezení ' + rows.length
-    forms.append(box)
-    return text
-  }
-
-  const addButton = action('Přidat omezení', 'secondary', () => {
-    add().focus()
-    changed()
-  })
-  root.replaceChildren(
-    element('p', 'Platí pro vybranou položku. Do popisu uveďte i rozsah a výjimky. Změnu zdroje evidujte u položky odděleně od kontroly.', 'muted'),
-    forms, addButton, sample
-  )
-  for (const rule of initial ?? []) add(rule)
-  refresh()
-  return {
-    read() {
-      refresh()
-      const rules = rows.map((row, i) => {
-        try {
-          return readRule(row.draft(), row.mode.value)
-        } catch (error) {
-          throw new Error('Omezení ' + (i + 1) + ' · ' + error.message)
-        }
-      })
-      return rulesSummary(rules).entries.map(({ rule, conflict }) =>
-        conflict ? { ...rule, conflict: true, verified: false } : rule)
-    }
-  }
-}
 
 // A photo's id identifies a particular raster. Only the server can publish a review.
 const uses = { online: 'Zobrazení', offline: 'Offline', print: 'Tisk', share: 'Sdílení' }
@@ -351,13 +470,13 @@ export function stripJpegMetadata(src) {
 }
 
 // Decode then re-encode. No original file names, EXIF, location or source URLs leave this view.
-async function sanitized(file) {
-  if (!file.size || file.size > 10 * 1024 * 1024) throw Error('Vyberte soubor do 10 MB.')
+export async function sanitized(file) {
+  if (!file.size || file.size > 6 * 1024 * 1024) throw Error('Vyberte soubor do 6 MiB.')
   const type = rasterType(new Uint8Array(await file.slice(0, 8).arrayBuffer()))
   if (!type || (file.type && file.type !== type)) throw Error('Použijte obrázek PNG nebo JPEG.')
   const bitmap = await createImageBitmap(file)
   try {
-    if (bitmap.width * bitmap.height > 32000000) throw Error('Zmenšete podklad pod 32 megapixelů.')
+    if (bitmap.width * bitmap.height > 24000000) throw Error('Zmenšete podklad pod 24 megapixelů.')
     const canvas = document.createElement('canvas')
     const ratio = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height))
     canvas.width = Math.max(1, Math.round(bitmap.width * ratio))
@@ -368,381 +487,10 @@ async function sanitized(file) {
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     for (const quality of [.9,.78,.62,.48]) {
       const src = canvas.toDataURL('image/jpeg', quality)
-      if (src.length <= 500000 && isRaster(src)) return stripJpegMetadata(src)
+      if (src.length <= 2 * 1024 * 1024 && isRaster(src)) return stripJpegMetadata(src)
     }
     throw Error('Podklad je příliš velký. Zmenšete rozlišení obrázku.')
   } finally {
     bitmap.close()
-  }
-}
-
-function el(tag, label, cls) {
-  const node = document.createElement(tag)
-  if (label != null) node.textContent = label
-  if (cls) node.className = cls
-  return node
-}
-function button(label, fn, disabled = false) {
-  const node = el('button', label)
-  node.type = 'button'
-  node.disabled = disabled
-  node.onclick = fn
-  return node
-}
-function checkbox(label, checked, action) {
-  const box = el('input')
-  box.type = 'checkbox'
-  box.checked = checked
-  box.onchange = () => action(box.checked)
-  const wrap = el('label', null, 'topo-check')
-  wrap.append(box, label)
-  return wrap
-}
-function svg(tag, attrs) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
-  for (const [key, val] of Object.entries(attrs)) node.setAttribute(key, val)
-  return node
-}
-
-/**
- * Isolated editor for one v1 Item.photos[] member. Supply the published photo
- * separately in approved. Passing only a draft never unlocks the preview.
- */
-export function mountTopo(root, { routes = [], initial, approved, onChange = () => {} } = {}) {
-  const photo = createTopo(initial)
-  const history = []
-  let active = 0, selected = -1, insert = false, preview = false, busy = false
-  let zoom = 1, locked = false, disposed = false
-  const app = el('div', null, 'topo')
-  const board = el('section', null, 'topo-box')
-  const sidebar = el('section', null, 'topo-box')
-  const notice = el('p', '', 'topo-notice')
-  notice.setAttribute('role','status')
-  const meta = el('div', null, 'topo-meta')
-  const tools = el('div', null, 'topo-bar')
-  const viewport = el('div', null, 'topo-viewport')
-  const stage = el('div', null, 'topo-stage')
-  const image = el('img')
-  const overlay = svg('svg', { viewBox:'0 0 1000 1000', preserveAspectRatio:'none', 'aria-hidden':'true' })
-  const markerLayer = el('div', null, 'topo-markers')
-  const lineList = el('div', null, 'topo-lines')
-  const editing = el('div', null, 'topo-edit')
-  const changed = () => onChange(createTopo(photo))
-  const current = () => photo.lines[active]
-  const lineName = l => routes.find(r => r.id === l.routeId)?.name ?? 'Cesta mimo skálu'
-  const upload = el('input')
-  upload.type = 'file'
-  upload.accept = 'image/png,image/jpeg'
-  upload.setAttribute('aria-label','Vybrat podklad')
-  upload.disabled = true
-  const permission = checkbox('Ověřil/a jsem pravost snímku, původ, oprávnění k použití i k zákresu a ochranu osob a míst.', photo.verified, value => {
-    photo.verified = value
-    loadPhoto()
-    changed()
-  })
-  const replace = button('Vyměnit podklad', () => {
-    if (!confirm('Vyměnit podklad? Vznikne nová verze bez přenosu linií, údajů a práv.')) return
-    replaceImage(photo, '')
-    reset()
-    buildMetadata()
-    loadPhoto()
-    changed()
-  })
-  const reset = () => {
-    history.length = 0
-    sidebar.hidden = false
-    active = 0
-    selected = -1
-    preview = insert = locked = false
-    zoom = 1
-  }
-  upload.onchange = async () => {
-    const file = upload.files[0]
-    upload.value = ''
-    if (!file || busy || photo.src || !authorized(photo)) return
-    busy = upload.disabled = true
-    board.inert = sidebar.inert = true
-    notice.textContent = 'Připravuji kopii bez metadat…'
-    try {
-      const src = await sanitized(file)
-      if (disposed || !authorized(photo)) return
-      photo.src = src
-      reset()
-      loadPhoto()
-      changed()
-    } catch (e) {
-      notice.textContent = e instanceof DOMException ? 'Obrázek nelze načíst. Vyberte jiný soubor.' : e.message
-    } finally {
-      busy = board.inert = sidebar.inert = false
-      upload.disabled = !authorized(photo)
-    }
-  }
-
-  function buildMetadata() {
-    meta.replaceChildren()
-    const fields = {author:'Autor',license:'Veřejný zdroj a licence',proof:'Neveřejný doklad k fotografii',takenAt:'Datum pořízení',alt:'Alternativní text'}
-    for (const [field, label] of Object.entries(fields)) {
-      const wrap = el('label',label)
-      const input = el('input')
-      const date = field === 'takenAt'
-      input.type = date ? 'date' : 'text'
-      input.value = date ? photo.takenAt?.slice(0,10) ?? '' : photo[field]
-      input.placeholder = date ? '' : 'Doplnit'
-      input.oninput = () => {
-        photo[field] = date ? (input.value ? input.value + 'T00:00:00.000Z' : null) : input.value
-        if (['author','license','proof'].includes(field)) {
-          photo.verified = false
-          loadPhoto()
-        }
-        image.alt = photo.alt
-        changed()
-      }
-      wrap.append(input)
-      meta.append(wrap)
-    }
-    const rights = el('fieldset')
-    rights.append(el('legend','Povolená použití'))
-    for (const [key,label] of Object.entries(uses)) {
-      rights.append(checkbox(label, photo.rights[key], value => {
-        photo.rights[key] = value
-        photo.verified = false
-        loadPhoto()
-        changed()
-      }))
-    }
-    meta.append(rights, permission, el('small','Nezaškrtnuté použití je blokované. Při odebrání práv odeberte snímek a předejte změnu k okamžitému pozastavení.'))
-  }
-
-  function loadPhoto() {
-    const ready = !!authorized({ ...photo, verified: true })
-    const check = permission.querySelector('input')
-    check.disabled = !ready
-    check.checked = photo.verified && ready
-    replace.hidden = !photo.src
-    upload.hidden = !!photo.src
-    upload.disabled = !authorized(photo)
-    board.hidden = !photo.src || !authorized(photo)
-    app.classList.toggle('topo-empty', board.hidden)
-    if (board.hidden) {
-      image.removeAttribute('src')
-      notice.textContent = !authorized(photo) ?
-        'Před otevřením obrázku vyplňte autora, zdroj, licenci a doklad. Potvrďte oprávnění k zobrazení a pravost.' :
-        'Vyberte fotografii PNG nebo JPEG do 10 MB. Uložíme jen zmenšenou kopii bez původních metadat.'
-      return
-    }
-    image.alt = photo.alt
-    if (image.getAttribute('src') !== photo.src) image.src = photo.src
-    refresh()
-  }
-
-  function remember() {
-    history.push({ lines:structuredClone(photo.lines), active, selected })
-    if (history.length > 30) history.shift()
-  }
-  function changeGeometry(points, index) {
-    remember()
-    updatePoints(current(), points)
-    selected = index
-    insert = false
-    refresh()
-    changed()
-  }
-  function undo() {
-    const old = history.pop()
-    photo.lines = old.lines
-    active = old.active
-    selected = old.selected
-    insert = false
-    refresh()
-    changed()
-  }
-  function select(index, point = -1) {
-    active = index
-    selected = point
-    insert = false
-    refresh()
-  }
-  function addPoint(point) {
-    const pts = current().points.slice()
-    const index = insert && selected >= 0 ? selected + 1 : pts.length
-    pts.splice(index, 0, point)
-    changeGeometry(pts, index)
-  }
-  function move(dx, dy) {
-    const pts = current().points.slice()
-    pts[selected] = movePoint(pts[selected], dx, dy)
-    changeGeometry(pts, selected)
-    editing.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
-  }
-  function swap(delta) {
-    const pts = current().points.slice()
-    const index = selected + delta
-    pts.splice(index, 0, pts.splice(selected,1)[0])
-    changeGeometry(pts, index)
-    editing.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
-  }
-
-  stage.onclick = event => {
-    if (preview || !current() || !image.naturalWidth) return
-    addPoint(pointOnImage(event.clientX, event.clientY, image.getBoundingClientRect()))
-  }
-
-  function draw() {
-    const approvedLines = previewLines(photo, routes, approved)
-    const visible = preview ? approvedLines : photo.lines
-    viewport.hidden = preview && !canPreview(photo, approved)
-    stage.style.width = (zoom * 100) + '%'
-    viewport.classList.toggle('topo-locked', locked)
-    overlay.replaceChildren()
-    lineList.replaceChildren()
-    markerLayer.replaceChildren()
-    for (const line of visible) {
-      const index = photo.lines.indexOf(line)
-      const confirmed = approvedLines.includes(line)
-      const color = confirmed ? '#14604a' : '#a1371e'
-      const points = line.points.map(([x,y]) => x*1000 + ',' + y*1000).join(' ')
-      if (points) {
-        const path = { points, 'vector-effect':'non-scaling-stroke', fill:'none', 'stroke-linecap':'round' }
-        overlay.append(svg('polyline',{...path,stroke:'#fff','stroke-width':8}),
-          svg('polyline',{...path,stroke:color,'stroke-width':4,'stroke-dasharray':confirmed ? 'none' : '10 8'}))
-      }
-      const label = (index + 1) + ' · ' + lineName(line) + (confirmed ? ' · ověřeno' : line.verified ? ' · žádost o ověření' : ' · návrh')
-      const row = preview ? el('span',label) : button(label, () => select(index))
-      if (!preview) row.setAttribute('aria-pressed',String(index === active))
-      lineList.append(row)
-      line.points.forEach(([x,y], i) => {
-        if (i !== 0 && (preview || index !== active)) return
-        const title = lineName(line) + ' · bod ' + (i + 1)
-        const marker = preview ? el('span') : button('',event => {event.stopPropagation(); select(index,i)})
-        marker.className = 'topo-point'
-        marker.style.left = (100 * x) + '%'
-        marker.style.top = (100 * y) + '%'
-        marker.style.background = color
-        marker.title = title
-        marker.setAttribute('aria-label', title)
-        if (!i) marker.textContent = String(index + 1)
-        if (i === selected && index === active && !preview) marker.classList.add('topo-chosen')
-        markerLayer.append(marker)
-      })
-    }
-    if (preview) {
-      notice.textContent = viewport.hidden ? 'Tento podklad nemá potvrzenou verzi pro veřejné zobrazení.' :
-        visible.length ? 'Veřejný náhled zobrazuje pouze beze změny převzaté ověřené linie.' : 'Bez ověřené linie. Zobrazí se jen obrázek.'
-    } else {
-      notice.textContent = !current() ? 'Vyberte cestu a přidejte linii. Fotografii lze uložit i bez linií.' :
-        insert ? 'Kliknutím vložte bod za vybraný bod.' : 'Kliknutím do obrázku přidáte bod. Pro přesun vyberte bod v seznamu a použijte šipky.'
-    }
-  }
-
-  function editLine() {
-    editing.replaceChildren()
-    if (preview) return
-    const available = routes.filter(r => !photo.lines.some(l => l.routeId === r.id))
-    const selectRoute = el('select')
-    selectRoute.setAttribute('aria-label','Cesta pro novou linii')
-    for (const route of available) selectRoute.append(new Option(route.name,route.id))
-    if (available.length) {
-      editing.append(selectRoute, button('Přidat linii', () => {
-        remember()
-        photo.lines.push({routeId:selectRoute.value,points:[],verified:false})
-        select(photo.lines.length - 1)
-        changed()
-      }))
-    } else if (!routes.length) {
-      editing.append(el('small','Na této skále není žádná dostupná cesta.'))
-    }
-    const line = current()
-    if (!line) return
-    editing.append(el('h4', (active + 1) + ' · ' + lineName(line)))
-    const points = el('div',null,'topo-bar')
-    const vectors = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] }
-    line.points.forEach(([x,y],i) => {
-      const node = button(String(i + 1), () => {
-        select(active,i)
-        editing.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
-      })
-      const title = 'Bod ' + (i + 1) + ' · ' + (100*x).toFixed(1) + ' %, ' + (100*y).toFixed(1) + ' %'
-      node.setAttribute('aria-pressed',String(i === selected))
-      node.setAttribute('aria-label',title)
-      node.title = title
-      node.onkeydown = e => {
-        if (i !== selected || !Object.hasOwn(vectors,e.key)) return
-        e.preventDefault()
-        const step = e.shiftKey ? .01 : .001
-        move(...vectors[e.key].map(n => n*step))
-      }
-      points.append(node)
-    })
-    editing.append(points, button('Přidat bod doprostřed', () => addPoint([.5,.5])))
-    if (selected >= 0) {
-      const controls = el('div',null,'topo-bar')
-      for (const [label,dx,dy] of [['←',-1,0],['↑',0,-1],['↓',0,1],['→',1,0]]) {
-        controls.append(button(label, () => move(dx*.01,dy*.01)))
-      }
-      controls.append(
-        button('Dříve', () => swap(-1),selected === 0),
-        button('Později', () => swap(1),selected === line.points.length-1),
-        button(insert ? 'Zrušit vložení' : 'Vložit za bod', () => { insert = !insert; refresh() }),
-        button('Odebrat bod', () => changeGeometry(line.points.filter((_,i) => i !== selected),-1)))
-      editing.append(el('small','Bod ' + (selected+1) + ' · šipky posouvají o 0,1 %, se Shift o 1 %.'),controls)
-    }
-    editing.append(
-      checkbox('Předložit linii k ověření', line.verified, value => {
-        remember()
-        line.verified = value
-        refresh()
-        changed()
-      }),
-      el('small','Zákres vydá až nezávislá kontrola. Změna bodů ruší žádost.'),
-      button('Odebrat linii', () => {
-        remember()
-        photo.lines.splice(active,1)
-        select(0)
-        changed()
-      }))
-  }
-
-  const opacity = el('input')
-  opacity.type = 'range'
-  opacity.min = '10'
-  opacity.max = opacity.value = '100'
-  opacity.setAttribute('aria-label','Krytí linií')
-  opacity.oninput = () => { overlay.style.opacity = String(opacity.valueAsNumber / 100) }
-  const opacityLabel = el('label','Krytí')
-  opacityLabel.append(opacity)
-  function refresh() {
-    tools.replaceChildren(
-      button('Zpět',undo, preview || !history.length),
-      button('−', () => { zoom -= .5; refresh() }, zoom <= 1),
-      button(Math.round(100*zoom) + ' %', () => { zoom = 1; refresh() }),
-      button('+', () => { zoom += .5; refresh() }, zoom >= 4),
-      button(locked ? 'Povolit posun' : 'Zamknout posun', () => { locked = !locked; refresh() }),
-      opacityLabel,
-      button(preview ? 'Zpět do editoru' : 'Veřejný náhled', () => { preview = !preview; refresh() }))
-    sidebar.hidden = preview
-    draw()
-    editLine()
-  }
-
-  const importer = el('div',null,'topo-import')
-  importer.append(notice, upload, replace)
-  stage.append(image, overlay, markerLayer)
-  viewport.append(stage)
-  board.append(tools, viewport, lineList, editing)
-  sidebar.append(el('h3','Původ a licence'), meta)
-  app.append(importer,board,sidebar)
-  root.replaceChildren(app)
-  buildMetadata()
-  loadPhoto()
-  return {
-    read() {
-      if (busy) throw Error('Vyčkejte na přípravu podkladu.')
-      return validateTopo(photo, routes)
-    },
-    destroy() {
-      disposed = true
-      app.remove()
-      history.length = 0
-    }
   }
 }

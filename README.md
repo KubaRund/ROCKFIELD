@@ -1,45 +1,35 @@
 # ROCKFIELD
 
-**Stage Zero · 27. prosince 2026 · návrh českého lezeckého průvodce**
+**Android a web · místní testovací verze 0.5.0**
 
-Jak si doma vybrat cesty a u skály je najít v telefonu i bez signálu? ROCKFIELD navrhuje propojit mapu, seznam skal a soukromý deník. Výběr má zůstat stejný při přepnutí pohledu i po návratu z detailu.
+ROCKFIELD je nezávislý český lezecký průvodce ve vývoji. Soukromý deník a seznam úkolů můžete používat i bez účtu. Správci připravují katalog ve webové redakci. Vydané změny se do klienta přenášejí samostatně, bez nového APK.
 
-> **Nezávislý otevřený projekt.** ROCKFIELD je samostatný návrh lezeckého průvodce.
+> **Katalog začíná prázdný.** V instalaci nejsou lokality, souřadnice, snímky ani nákresy. Vydání vyžaduje samostatné doložení původu a oprávnění včetně kontroly každého snímku a zákresu. Aplikace neposkytuje navigaci ani potvrzení bezpečnosti nebo přístupu.
 
-![Statické demo bez navigace. Zleva 2D mapa s vysouvacím seznamem, výběr cest podle obtížnosti a detail s upozorněním nad ilustrací.](nahledy/od-mapy-k-ceste.png)
+## Vyzkoušení na počítači
 
-*Od mapy k cestě · původní ilustrační schéma bez navigace. Všechny názvy, stupně, mapy a kontrolní data v ukázce jsou syntetické.*
+V kořeni projektu s Node.js 24 spusťte `node server/main.mjs`. Otevřete [průvodce](http://127.0.0.1:8787/) nebo [administraci](http://127.0.0.1:8787/admin/). V průvodci si můžete rovnou zkusit vytvořit a upravit zápis v deníku. Pro redakci je třeba samostatné místní přihlášení.
 
-## Co už je hotové
-
-Vznikly návrhy obrazovek, sjednocený vizuální styl a výběr variant pro všech 20 skupin komponent. Z 48 posouzených funkcí je 40 součástí návrhu. Přibyly dvě volby pro automatické stažení okolí a synchronizaci soukromého deníku.
-
-**Implementace nezačala.** Repozitář obsahuje dokumentaci a statickou ukázku. Dokumentace zahrnuje i návrh administračního rozhraní se šesti obrazovkami. Není tu instalační balíček, běžící služba ani databáze cest. Podle ukázky nelze plánovat přístup ani posuzovat bezpečnost.
-
-## Náhledy
-
-- [Od mapy k cestě](nahledy/od-mapy-k-ceste.png)
-- [Na výjezdu](nahledy/na-vyjezdu.png)
-- [Režimy zobrazení](nahledy/rezimy-zobrazeni.png)
-- [Správa průvodce – administrace](nahledy/administrace.png)
-
-## Dokumentace
-
-| Dokument | Co v něm najdete |
+| Chci | Kde začít |
 | --- | --- |
-| [Sjednocený finální návrh](docs/navrh.md) | Devět obrazovek v jednotném stylu a chování průvodce |
-| [Administrace](docs/administrace.md) | Kompletní správa katalogu, pravidel, topa, importu, uživatelů a změn |
-| [Stage Zero](docs/stage-zero.md) | Jak se čtyři úvodní studie promítly do pěti karet průvodce |
-| [Deník rozhodnutí](docs/rozhodnuti.md) | Mapa, seznam, detail, typografie a kompletní výběr komponent |
-| [Katalog funkcí](docs/funkce.md) | Co se dostalo do návrhu a co zůstává běžnou součástí ovládání |
-| [Architektura](docs/architektura.md) | Oddělení obsahu průvodce, stažených podkladů a osobních zápisů |
-| [Zdroje a hranice použití](docs/zdroje.md) | Co ověřil pilot a jak zacházet s chybějícími nebo rozpornými údaji |
-| [Další postup](docs/roadmap.md) | Co ověřit před prototypem a o čem teprve rozhodnout |
+| Sestavit APK, připojit klienta a spustit testy | [Postup pro Android a místní server](docs/testovani.md) |
+| Načíst výřez ČÚZK a otočit 3D terén | [Mapa bez účtu i bez vydaných skal](docs/mapy.md) |
+| Vyzkoušet okolí, terénní režim a volitelný přenos zápisů | [Offline a soukromí](docs/offline.md) |
+| Zadat položku, projít kontrolu a vydat změnu | [Návod pro správce](docs/admin-use.md) |
+| Nastavit vlastní údaje, vydat oblast nebo vrátit dávku | [Číselníky](docs/ciselniky.md), [oblastní balíčky](docs/regions.md) a [obnova](docs/obnova.md) |
+| Seřadit výběr cest nebo vyřídit hlášení | [Redakční kolekce](docs/kolekce.md) a [moderace](docs/moderace.md) |
+| Porovnat a vrátit duplicitu, vymezit oprávnění nebo převést pole | [Sloučení](docs/slucovani.md), [přístup k polím](docs/opravneni.md) a [dávkové převody](docs/davkove-prevody.md) |
+| Nastavit ověřovací aplikaci, obnovit katalog nebo vytisknout cestu | [Přihlášení a zálohy](docs/bezpecnost.md) a [tisk](docs/tisk.md) |
+| Porovnat samostatný jmenný výběr OpenStreetMap | [Místní rejstřík bez navigace](docs/rejstrik.md) |
+| Zkontrolovat původ, oprávnění a platnost | [Nezávislý registr D05](data-quality/README.md) |
+| Porozumět synchronizaci a uživatelským údajům | [Rozhraní v1](docs/api.md) a [server](docs/server.md) |
+| Rozlišit hotové části od dalších plánů | [Stav funkcí a omezení](docs/stav.md) |
+| Porovnat průběh zkoušek a ověřit konkrétní APK | [Přejímka sestavení a kontrolní součet](docs/overeni.md) |
+
+## Stav projektu
+
+Testovací sestavení je určené pro místní provoz. Neproběhlo produkční nasazení ani vydání v obchodě. [Původní návrh](docs/navrh.md), [studie administrace](docs/administrace.md) a [katalog funkcí](docs/funkce.md) popisují požadovaný rozsah. Historické návrhové tabule jsou samostatnou studií a do APK se nebalí.
 
 ## Licence
 
-- **Vlastní programový kód:** [MIT](LICENSE) (implementace zatím nezačala).
-- **Vlastní dokumentace a vizuální návrhy:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), včetně možnosti komerčního využití při dodržení podmínek licence.
-- **Podklady třetích stran:** jejich původní licence a podmínky se nemění; nejsou součástí tohoto licenčního oprávnění.
-
-Podrobnosti a doporučené uvedení autorství: [Licence dokumentace a návrhů](LICENSE-DOCS.md).
+Vlastní programový kód je pod [MIT](LICENSE). Vlastní dokumentace a vizuální návrhy jsou pod [CC BY 4.0](LICENSE-DOCS.md). Práva k případným podkladům třetích stran se posuzují jednotlivě.

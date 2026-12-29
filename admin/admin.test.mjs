@@ -1,95 +1,137 @@
-// Isolated synthetic fixtures for automated tests only.
-import test from 'node:test'
+import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import { allowed, actions, tree, descendants, findItems, changes, compose, validate, canRestore, scope, reviewable, reviewGroups, importBody } from './api.mjs'
-import { createApi } from './api.mjs'
+import * as form from './form.mjs'
+import * as api from './api.mjs'
 
-const area = {id:'a',kind:'area',name:'Údolí',revision:1,parentId:null,source:'Ověřeno v testu',demo:false,verified:true,checkedAt:'2025-01-01T10:00:00Z',proof:'test-only',
-  rights:{online:true,offline:false,print:false,share:false}}
-const sector = {...area,id:'s',kind:'sector',name:'Pilíře',parentId:'a'}
-const rock = {...area,id:'k',kind:'rock',name:'Tichá věž',parentId:'s'}
-const route = {...area,id:'r',kind:'route',parentId:'k',name:'Cesta',aliases:['Stín']}
-const items = [route,rock,area,sector]
-test('server role boundaries and independent review',()=>{
-  const draft={author:'editorA',status:'submitted'}
-  assert.deepEqual(actions(draft,{username:'editorA',role:'owner'}),[])
-  assert.deepEqual(actions(draft,{username:'someone',role:'reviewer'}),['approve','return'])
-  assert.deepEqual(actions({...draft,status:'approved'},{role:'publisher'}),['publish'])
-  assert.deepEqual(actions({...draft,status:'draft'},{username:'editorA',role:'editor'}),['submit','delete'])
-  assert.equal(allowed('moderator','edit'),false)
-  assert.equal(allowed('editor','import'),false)
-  assert.equal(allowed('disabled','read'),false)
-  assert.equal(allowed('unknown','read'),false)
+test('workflow separates author, editor and publisher permissions',()=>{
+ const draft={author:'zdroj',status:'submitted'}
+ assert.deepEqual(api.actions({username:'zdroj',role:'owner'},draft),[])
+ assert.deepEqual(api.actions({username:'kontrola',role:'reviewer'},draft),['approve','return'])
+ assert.deepEqual(api.actions({username:'kontrola',role:'publisher'},{...draft,status:'approved'}),['publish'])
+ assert.deepEqual(api.actions({username:'kontrola',role:'editor'},{...draft,status:'approved'}),[])
 })
-test('scope, tree, alias and accent-free search preserve identity',()=>{
-  assert.deepEqual(tree(scope([...items,{...area,id:'b'}],'a')).map(v=>v.id),['a','s','k','r'])
-  assert.deepEqual(descendants(items,'k').map(v=>v.id),['r'])
-  assert.equal(findItems(items,'ticha vez')[0].id,'k')
-  assert.equal(findItems(items,'stin')[0].id,'r')
-  assert.deepEqual(scope(items,'unknown'),[])
-  assert.doesNotThrow(()=>descendants([{id:'a',parentId:'b'},{id:'b',parentId:'a'}],'a'))
-})
-test('unknowns stay unknown, linked fields cannot be split',()=>{
-  const proposed={...route,grade:'4+',scale:'UIAA',length:18,protection:null}
-  const groups=changes(route,proposed)
-  assert.deepEqual(groups.map(g=>g.keys).find(k=>k.includes('grade')),['grade','scale','gradeOrder'])
-  assert.deepEqual(compose(route,proposed,['length']),{...route,length:18})
-  assert.equal(compose(route,proposed,['grade']).scale,'UIAA')
-  assert.equal(changes({...rock,lat:0,lon:0},{...rock,lat:null,lon:null}).length,1)
-  assert.equal(changes({...route,rights:{...route.rights}},{...route,rights:{print:false,online:true,offline:false,share:false}}).length,0)
-})
-test('guard wrong parent, partial point, negative length and duplicate ID',()=>{
-  for (const bad of [{...rock,demo:true},{...rock,verified:false},{...rock,proof:''},{...area,checkedAt:null},{...rock,lat:2},{...rock,lat:91,lon:0},{...route,parentId:'s'},{...route,length:-1},{...route,revision:0}])
-    assert.throws(()=>validate(bad,items))
-  assert.doesNotThrow(()=>validate({...rock,lat:0,lon:0,visibility:'hidden'},items))
-  assert.equal(canRestore(route,[sector]),false)
-  assert.equal(canRestore(route,items),true)
-})
-test('same selection retains idempotency key and repeated IDs are rejected',()=>{
-  const key=items=>importBody(items,{batchId:'test',reason:'DEMO'}).batchId
-  const selection=[route,rock]
-  assert.equal(selection.length,2)
-  assert.equal(key(selection),key(structuredClone(selection)))
-  assert.throws(()=>key([route,route]))
-})
-test('credential is memory-only, scoped to relative admin endpoints and dropped on 401',async()=>{
-  const calls=[]
-  const api=createApi(async (path,options)=>{
-    calls.push({path,options})
-    return path.endsWith('/login') ? Response.json({token:'test-only',role:'editor',username:'demo'}) : Response.json({error:'expired'},{status:401})
-  })
-  const identity=await api.login({})
-  assert.equal(identity.token,undefined)
-  await assert.rejects(api.request('/state'),{status:401})
-  assert.equal(calls[1].options.headers.Authorization,'Bearer test-only')
-  await assert.rejects(api.request('/state'))
-  await assert.rejects(api.request('https://invalid.invalid/'))
-  assert.equal(calls.length,2)
-})
-test('proof, expiry and disputed restrictions fail closed before release',()=>{
-  const past='2024-01-01T00:00:00Z', now=Date.parse('2025-03-01T00:00:00Z'), future='2026-03-01T00:00:00Z'
-  const rule={text:'Test',source:'Podklad',from:past,until:future,checkedAt:past,reviewAt:future,verified:true,conflict:false}
-  assert.doesNotThrow(()=>reviewable({restrictions:[rule]},now))
-  for(const delta of [{verified:false},{conflict:true},{until:null},{reviewAt:past},{until:past},{source:''}])
-    assert.throws(()=>reviewable({restrictions:[{...rule,...delta}]},now))
-  assert.throws(()=>reviewable({photos:[{verified:true,rights:{online:true}}]}))
-  assert.throws(()=>validate({...rock,source:'DEMO'},items))
-  assert.throws(()=>validate({...rock,expiresAt:past},items))
-  assert.throws(()=>validate({...rock,changedAt:future},items))
+test('workflow API passes JSON in the body and keeps credentials out of the URL',async()=>{
+ const {createServer}=await import('node:http')
+ const srv=createServer(async(req,res)=>{
+   const chunks=[]
+   for await(const chunk of req)chunks.push(chunk)
+   res.end(JSON.stringify([req.url,req.method,req.headers.authorization,JSON.parse(Buffer.concat(chunks))]))
+ })
+ await new Promise(done=>srv.listen(0,'127.0.0.1',done))
+ try {
+   const result=await api.client('unit','http://127.0.0.1:'+srv.address().port)('/drafts',{reason:'Úprava'})
+   assert.deepEqual(result,['/api/v1/admin/drafts','POST','Bearer unit',{reason:'Úprava'}])
+ }finally{srv.close()}
 })
 
-test('shipped entry contains no built-in images, sample records or client-side identity storage',async()=>{
-  const {readFile}=await import('node:fs/promises')
-  for(const f of ['index.html','app.mjs','api.mjs','form.mjs','admin.css']) {
-    const src=await readFile(new URL(f,import.meta.url),'utf8')
-    assert.doesNotMatch(src,/demo\s*:\s*true|data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]{20}|localStorage|sessionStorage|innerHTML|\.sqlite/)
-  }
+const area={id:'a',kind:'area',name:'Mlhory',parentId:null}
+const sector={id:'s',kind:'sector',name:'Sedlo',parentId:'a'}
+const rock={id:'r',kind:'rock',name:'Žebra',parentId:'s',aliases:['Stěna']}
+const route={id:'x',kind:'route',name:'Slunce',grade:'4+',parentId:'r',source:'DEMO',demo:true,revision:3,rights:{online:true}}
+Object.assign(route,{verified:true,proof:'test-proof',checkedAt:'2026-01-01T00:00:00.000Z',demo:false})
+const items=[area,sector,rock,route]
+test('published input must reference verified provenance and cannot contain synthetic data',()=>{
+ for(const bad of [{verified:false},{proof:''},{checkedAt:''},{demo:true}])assert.throws(()=>form.validate({...route,...bad}))
 })
-test('review and publication retain atomic groups and limit publication to approvals',()=>{
-  const item={...route,grade:'5',scale:'A',length:12,description:'Změna'}
-  assert.equal(reviewGroups({item,before:null}),null)
-  assert.equal(reviewGroups({item:{...item,proof:'another-test'},before:route}),null)
-  assert.deepEqual(reviewGroups({item,before:route}),[['grade','scale'],['length'],['description']])
-  assert.deepEqual(reviewGroups({item,before:route,approvedFields:['length']}),[['length']])
-  assert.deepEqual(reviewGroups({item:{...rock,parentId:'z',restrictions:[],photos:[]},before:rock}),[['parentId','photos','restrictions']])
+const csv='id;name;length\r\nx;"Mezi; listy";15,5\r\ny;Jiná;21'
+test('UTF-8 CSV respects quoted separators, decimal comma and explicit unique selection',()=>{
+ const rows=form.readCSV(csv,';')
+ assert.deepEqual(rows[0],{id:'x',name:'Mezi; listy',length:15.5})
+ assert.deepEqual(form.selectRows(rows,[]),[])
+ assert.equal(form.selectRows(rows,[1,1,0,0]).length,2)
+})
+test('CSV refuses private fields, incomplete quotes, formulas and duplicate headers',()=>{
+ for(const data of ['id;journal\nx;y','id;name\nx;"x','id;name\nx;  =1','id;id\nx;x'])assert.throws(()=>form.readCSV(data,';'))
+})
+test('tree scope and search preserve headings, never invent a position',()=>{
+ assert.deepEqual(form.branch(items,'s').map(i=>i.id),['s','r','x'])
+ assert.equal(form.matches(rock,'stena'),true)
+ assert.equal(form.matches(route,'4-'),false)
+ assert.equal(form.matches(route,'4+'),true)
+})
+test('import preview preserves omitted values, detects identical and ambiguous names',()=>{
+ const preview=form.compare([{id:'x',length:24},{id:'x2',kind:'route',parentId:'r',name:'slunce'},{id:'x',grade:'4+'}],items)
+ assert.equal(preview[0].item.grade,'4+')
+ assert.equal(preview[0].item.length,24)
+ assert.equal(preview[1].blocked,true)
+ assert.equal(preview[2].blocked,true)
+ assert.equal(form.compare([{id:'x',length:24},{id:'x',length:22}],items)[0].blocked,true)
+})
+test('invalid length, reversed restriction and half a coordinate stop submission',()=>{
+ assert.throws(()=>form.validate({...route,length:-2}))
+ assert.throws(()=>form.validate({...route,restrictions:[{text:'A',source:'B',from:'2030-01-02',until:'2030-01-01'}]}))
+ assert.throws(()=>form.validate({...route,kind:'rock',lat:49}))
+ assert.doesNotThrow(()=>form.validate(route))
+})
+test('topo points use the displayed image area after zoom, not a square frame',()=>{
+ assert.deepEqual(form.locatePoint({left:-80,top:21,width:800,height:400},{clientX:120,clientY:221}),[.25,.5])
+ assert.throws(()=>form.locatePoint({left:0,top:0,width:0,height:0},{clientX:1,clientY:1}))
+})
+test('topo edits invalidate verification and retain independent undo state',()=>{
+ const original={routeId:'x',points:[[0,1],[1,.5]],verified:true}
+ const altered=form.editLine(original,1,[.1,.2])
+ assert.deepEqual(original.points[1],[1,.5])
+ assert.equal(altered.verified,false)
+ assert.deepEqual(altered.points[1],[.1,.2])
+ assert.throws(()=>form.editLine(original,0,[-1,0]))
+})
+test('restoration of an old version does not grant withdrawn rights or reuse its photo proof',()=>{
+ const old={...rock,verified:true,proof:'historical',checkedAt:'2026-01-01',rights:{online:true},photos:[{source:'old'}]}
+ const next=form.fromHistory(old,7)
+ assert.deepEqual(next.rights,{online:false,offline:false,print:false,share:false})
+ assert.equal(next.revision,7)
+ assert.equal(next.verified,false)
+ assert.equal(next.photos.length,0)
+ assert.equal(next.proof,'')
+ assert.equal(old.photos.length,1)
+})
+test('visual changes identify only the field that changed including null removal',()=>{
+ assert.deepEqual(form.changed(route,{...route,grade:null}),['grade'])
+ assert.deepEqual(form.changed(route,structuredClone(route)),[])
+})
+test('review compares the attached image and draft lines without loading arbitrary URLs',()=>{
+ const photo={alt:'<title>',src:'data:image/png;base64,AA==',lines:[{routeId:'x',points:[[0,.1],[1,.8]],verified:false}]}
+ assert.match(form.reviewImage(photo),/points="0,100 1000,800"/)
+ assert.doesNotMatch(form.reviewImage(photo),/<title>/)
+ assert.doesNotMatch(form.reviewImage({...photo,src:'https://example.invalid'}),/<img/)
+})
+test('review groups preserve grade, location, provenance and topo dependencies',()=>{
+ const before={...route,grade:'4'}
+ const item={...before,grade:'4+',scale:'A',length:18,lat:30,lon:20,parentId:'b',photos:[]}
+ const draft={item,before,status:'submitted'}
+ const groups=form.reviewGroups(draft)
+ assert.deepEqual(groups.find(g=>g.includes('grade')).sort(),['grade','scale'])
+ assert.deepEqual(groups.find(g=>g.includes('lat')).sort(),['lat','lon'])
+ const proofChange=form.reviewGroups({...draft,item:{...before,length:24,source:'test',proof:'new'}})
+ assert.equal(proofChange.length,1)
+ assert.deepEqual(proofChange[0].sort(),['length','proof','source'])
+ assert.deepEqual(groups.find(g=>g.includes('parentId')).sort(),['parentId','photos'])
+ assert.deepEqual(form.reviewGroups({...draft,status:'approved',approvedFields:['length']}),[['length']])
+ assert.deepEqual(form.reviewGroups({...draft,before:null}),[])
+ assert.deepEqual(form.reviewPreview(draft,['length']),{...before,length:18})
+})
+test('JSON export requires explicit rights along the full chain and consent to what will be downloaded',()=>{
+ const copy=items.map(i=>({...i,rights:{export:true}}))
+ assert.equal(form.exportable(copy[3],items),false)
+ assert.equal(form.exportable(copy[3],copy),true)
+ assert.equal(form.exportable(copy[3],copy.slice(1)),false)
+ assert.equal(form.exportable({...copy[3],rights:{}},copy),false)
+ assert.throws(()=>form.exportText({version:1,items:[{...copy[3],proof:'private'}]},['x']))
+ assert.throws(()=>form.exportText({version:1,items:[{...copy[3],photos:[{}]}]},['x']))
+ assert.throws(()=>form.exportText({version:1,items:[copy[0]]},['x']))
+ const result=form.exportText({version:1,items:[copy[0]]},['a'])
+ assert.equal(JSON.parse(result).items[0].id,'a')
+})
+test('upcoming public payload increments revision and removes restricted coordinates and private evidence',()=>{
+ const next=form.reviewPayload({...route,lat:50.1234,lon:14.1234,visibility:'hidden'})
+ assert.equal(next.revision,4)
+ assert.ok(!('lat' in next || 'lon' in next || 'proof' in next))
+})
+test('public payload applies earlier parent expiry and removes unsupported optional fields',()=>{
+ const next=form.reviewPayload({...route,rights:{...route.rights,export:false},expiresAt:'2040-01-01T00:00:00Z',order:null},[{...rock,expiresAt:'2039-01-01T00:00:00Z'}])
+ assert.equal(next.expiresAt,'2039-01-01T00:00:00.000Z')
+ assert.ok(!('export' in next.rights || 'order' in next))
+})
+test('unsafe text in catalogue does not become markup',()=>{
+ assert.equal(form.esc('<"A&B">'), '&lt;&quot;A&amp;B&quot;&gt;')
 })

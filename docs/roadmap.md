@@ -1,5 +1,7 @@
 # Další postup
 
+> Historický plán Stage Zero. Pro současný vývoj platí [stav testovací verze](stav.md) a [přejímka](testovani.md).
+
 [ROCKFIELD](../README.md) / Stav k 27. prosinci 2026
 
 **Dokončeno v návrhu** · Úvodní studie, posouzení zdrojů, ruční pilot, volby pro mapu, sektory a detail, sjednocení vzhledu, katalog komponent a výběr funkcí. Vznikly statické makety.
@@ -16,4 +18,4 @@
 
 ## Otevřená rozhodnutí
 
-Před případným vývojem zbývá vybrat první platformu, technologii a poskytovatele map. Android je pracovní návrh pro první zkoušky, možnost iOS zůstává otevřená. Zvlášť se musí rozhodnout o provozu synchronizace a moderace. Vlastní kód projektu bude pod MIT; původní dokumentace a návrhy pod CC BY 4.0. Práva k podkladům třetích stran je nadále nutné ověřit. 
+Před případným vývojem zbývá vybrat první platformu, technologii a poskytovatele map. Android je pracovní návrh pro první zkoušky, možnost iOS zůstává otevřená. Zvlášť se musí rozhodnout o provozu synchronizace a moderace. Vlastní kód projektu bude pod MIT; původní dokumentace a návrhy pod CC BY 4.0. Práva k podkladům třetích stran je nadále nutné ověřit.

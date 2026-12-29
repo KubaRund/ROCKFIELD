@@ -1,15 +1,18 @@
 <!doctype html>
 <html lang="cs">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>ROCKFIELD · Správa průvodce</title>
-  <link rel="stylesheet" href="./admin.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Správa průvodce · ROCKFIELD</title>
+<link rel="stylesheet" href="./admin.css">
+<script type="module" src="./app.mjs"></script>
 </head>
 <body>
-  <div id="app"><p>Načítám správu průvodce…</p></div>
-  <div id="notice" role="status" hidden></div>
-  <script type="module" src="./app.mjs"></script>
+<a id="skip" href="#admin-heading" hidden>Přejít na obsah</a>
+<div role="alert" id="notice" tabindex="-1" aria-atomic="true" hidden>
+  <span id="notice-message"></span>
+  <button type="button" id="notice-return" hidden>Přejít k opravě</button>
+</div>
+<div id="shell"></div>
 </body>
 </html>

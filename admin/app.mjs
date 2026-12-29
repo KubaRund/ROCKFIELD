@@ -244,13 +244,18 @@ async function reload(){
    const joined=new Map(next.items.map(i=>[i.id,i]))
    for(const row of items)if(!row.published)joined.set(row.item.id,row.item)
    next.workItems=[...joined.values()]
+   if(inWorkspace()){
+     state=next
+     if(area&&!joined.has(area))area=''
+     if(!dirty)replace(scoped().find(r=>r.id===record?.id)||filtered()[0])
+     return render()
+   }
  }
  if(page==='security')next.security=await api('/security')
  if(page==='collections'&&own()&&next.restricted)next.editorial=await api('/collections')
  if(page==='merges'&&own()&&next.restricted)next.merging=await api('/merges')
- state=next
- if(area&&!editingItems().some(i=>i.id===area))area=''
- if(!dirty)replace(scoped().find(r=>r.id===record?.id)||filtered()[0])
+ state=next;if(area&&!item(area))area=""
+ if(!dirty)replace(item(record?.id)||scoped()[0])
  if(page==='offline'&&can('packages'))return loadDistribution()
  render()
 }

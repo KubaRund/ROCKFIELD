@@ -73,17 +73,17 @@ function route(db,req,url,b,test,registry,restricted) {
   if(staff&&path.startsWith('/security'))return security(db,who,method,path,b)
   if(staff){
     guardFieldRequest(db,who,method,path,b)
+    if(method==='POST'&&(path==='/definitions/batch/preview'||path==='/definitions/batch')){
+      check(who.role==='owner',403)
+      if(restricted)check(currentRelease(db,registry,new Date().toISOString()),403,'Nejdříve ověřte vydání v registru.')
+      return batchConversion(db,who.username,b,test,path.endsWith('/preview'))
+    }
     if(path==='/workspace'||path==='/workspace/remove')return workspace(db,who,method,path,b)
     let promotion
     if(method==='POST'&&path==='/drafts'&&b?.workspaceVersion!==undefined){
       promotion={version:b.workspaceVersion,draftId:verifyWorkspaceDraft(db,who,b)}
       const {workspaceVersion,...draft}=b
       b=draft
-    }
-    if(method==='POST'&&(path==='/definitions/batch/preview'||path==='/definitions/batch')){
-      check(who.role==='owner',403)
-      if(restricted)check(currentRelease(db,registry,new Date().toISOString()),403,'Nejdříve ověřte vydání v registru.')
-      return batchConversion(db,who.username,b,test,path.endsWith('/preview'))
     }
     if(restricted){
       if(path==='/packages')return managePackages(db,who,method,b,registry)

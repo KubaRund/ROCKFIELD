@@ -64,6 +64,17 @@ function focusControl(el){
  el.focus({preventScroll:true})
  el.scrollIntoView({block:'nearest',inline:'nearest'})
 }
+function revealSection(){
+ const current=$('nav button.on')
+ if(!current)return
+ const nav=current.closest('nav')
+ const rect=current.getBoundingClientRect(),bounds=nav.getBoundingClientRect()
+ if(rect.right>bounds.right)nav.scrollLeft+=rect.right-bounds.right+10
+ else if(rect.left<bounds.left)nav.scrollLeft-=bounds.left-rect.left+10
+ if(rect.bottom>bounds.bottom)nav.scrollTop+=rect.bottom-bounds.bottom+10
+ else if(rect.top<bounds.top)nav.scrollTop-=bounds.top-rect.top+10
+}
+window.addEventListener('resize',revealSection)
 // Capture the current control before replacing the shell. Complete only after
 // the view has rendered and wait for async actions to release the inert shell.
 function prepareViewFocus(){
@@ -82,10 +93,7 @@ function prepareViewFocus(){
    const current=$('nav button.on')
    if(current){
      current.setAttribute('aria-current','page')
-     const nav=current.closest('nav')
-     const rect=current.getBoundingClientRect(),bounds=nav.getBoundingClientRect()
-     if(rect.right>bounds.right)nav.scrollLeft+=rect.right-bounds.right+10
-     if(rect.bottom>bounds.bottom)nav.scrollTop+=rect.bottom-bounds.bottom+10
+     revealSection()
    }
    document.title=(heading.localName==='h1'?heading.textContent+' · ':'')+'Správa ROCKFIELD'
    focusHeading=false
@@ -295,7 +303,7 @@ function render(){
    area=el.value;dirty=false;q='';pending=null;replace(scoped()[0]);render()
  },'change')}>${opt({'':'Všechny oblasti',...options(editingItems().filter(i=>i.kind==='area'))},area)}</select>
  <form ${bind(f=>{if(permit()){dirty=false;q=f.elements.q.value;replace(filtered()[0]);go(inWorkspace()?'workspace':'catalog',record)}},'submit')}>
- <input name="q" type="search" aria-label="Hledat" placeholder="Hledat název, ID nebo zdroj…" value="${e(q)}"></form></div>
+ <input name="q" type="search" aria-label="Hledat" placeholder="Hledat…" title="Název, ID, stupeň nebo zdroj" value="${e(q)}"></form></div>
  <div class="tools"><code>v${e(state.version)} · ${e(me.username)}</code>
  ${btn('Zabezpečení',showSecurity)}
  ${btn('↻ Obnovit',async()=>{if(permit()){dirty=false;pending=null;await reload()}})}
@@ -527,7 +535,8 @@ function field(obj,key,title=label[key],type='text'){
    obj[key]=rule&&key==='text'?ruleText(next,duration(obj)):next
    dirty=true
    if(page==='topo')refreshPhotoPermissions()
-   if(scopedCheck&&$('#edit-preview'))$('#edit-preview').innerHTML=preview(record)
+   if($('#edit-preview'))$('#edit-preview').innerHTML=preview(record)
+   if($('#edit-diff')&&page!=='topo')$('#edit-diff').innerHTML=editDifferences(record)
    $('#intake')?.replaceChildren()
    $('#conversion')?.replaceChildren()
  }
@@ -913,12 +922,28 @@ function catalog(){
  ${exchanging?note('Zadejte novou hodnotu podle podkladu a znovu ověřte zdroj, doklad a čas kontroly. Ostatní změny patří do samostatného návrhu.')+'<div id="conversion"></div>':''}
  ${editor()?'<div class="tools save">'+btn('Náhled změn',render)+workControls(i,previous)+(inWorkspace()?'':btn(exchanging?'Náhled převodu':'Uložit návrh',save,'primary'))+'</div>':empty('Můžete prohlížet, ale nemáte oprávnění k úpravám.')}</div>`
  return '<div class="triple">'+left+panel(e(i.name||'Nová položka'),body)+'<div class="stack">'+panel('Před vydáním','<div id="edit-preview">'+preview(i)+'</div>')+
- panel('Rozdíly',differences(previous,i))+ '</div></div>'
+ panel('Rozdíly','<div id="edit-diff">'+editDifferences(i)+'</div>')+ '</div></div>'
+}
+function editDifferences(i){
+ const current=item(i.id)
+ if(inWorkspace()&&current)return differences({...current,photos:undefined},{...i,photos:undefined})
+ return differences(current,i)
 }
 function differences(before,i,live,[oldTitle,newTitle]=['Výchozí','Nově']){
- const show=v=>v==null?'Bez údaje':typeof v==='object'?e(JSON.stringify(v,(k,val)=>k==='src'?'[obraz]':val)):e(v)
- return list(changed(before,i).map(k=>'<div><strong>'+e(label[k]||k)+'</strong><p>'+oldTitle+' · '+show(before?.[k])+'</p>'+
- (live&&live.revision!==i.revision?'<p>Nyní · '+show(live[k])+'</p>':'')+'<p>'+newTitle+' · '+show(i[k])+'</p></div>'))
+ const titles={...label,id:'ID položky',kind:'Typ',verified:'Ověření původu',proof:'Doklad práv',visibility:'Viditelnost polohy',demo:'Ukázkový záznam'}
+ const show=(key,v)=>{
+   if(v==null||v==='')return 'Bez údaje'
+   if(typeof v==='boolean')return v?'Ano':'Ne'
+   if(key==='kind')return e(kinds[v]||v)
+   if(key==='visibility')return e(({exact:'Přesná',approximate:'Přibližná',hidden:'Skrytá'})[v]||v)
+   if(key==='rights')return Object.entries({...rights,export:'Export'}).filter(([k])=>v[k]===true).map(([,name])=>name).join(', ')||'Bez oprávnění'
+   return typeof v==='object'?e(JSON.stringify(v,(k,val)=>k==='src'?'[obraz]':val)):e(v)
+ }
+ const keys=changed(before,i).filter(k=>before||!['demo','id'].includes(k))
+ return list(keys.map(k=>'<div><strong>'+e(titles[k]||k)+'</strong>'+
+ (before?'<p>'+oldTitle+' · '+show(k,before[k])+'</p>':'')+
+ (live&&live.revision!==i.revision?'<p>Nyní · '+show(k,live[k])+'</p>':'')+
+ '<p>'+(before?newTitle+' · ':'')+show(k,i[k])+'</p></div>'))
 }
 
 const photoLicenses={'':'Vyberte licenci','CC0-1.0':'CC0-1.0','CC-BY-4.0':'CC-BY-4.0'}

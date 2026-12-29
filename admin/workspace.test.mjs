@@ -40,6 +40,8 @@ test('owner can build and reopen a whole private guide through /admin/ before th
   await login()
   assert.equal(await page.locator('img').count(),0)
   await click('Založit oblast')
+  assert.equal(await page.locator('#edit-diff').getByText('Oblast',{exact:true}).count(),1)
+  assert.doesNotMatch(await page.locator('#edit-diff').innerText(),/\bkind\b|\bdemo\b/)
   await click('Uložit rozpracované')
   await page.getByRole('alert').waitFor()
   const controls=['Přidat sektor','Přidat skálu','Přidat cestu']
@@ -49,6 +51,7 @@ test('owner can build and reopen a whole private guide through /admin/ before th
     if(n===2)assert.equal(await field('Šířka WGS 84').inputValue(),'')
     if(n===3)for(const k of ['Stupeň','Délka (m)','Jištění'])assert.equal(await field(k).inputValue(),'')
     await field('Název').fill('Test '+n)
+    assert.match(await page.locator('#edit-diff').innerText(),new RegExp('Test '+n))
     await field('Veřejná citace').fill('Testovací citace')
     await field('Kontrola (UTC)').fill('2020-03-01T10:00')
     if(!n)await field('Expirace (UTC)').fill('2099-01-01T10:00')
@@ -103,6 +106,10 @@ test('owner can build and reopen a whole private guide through /admin/ before th
   assert.match(await page.locator('#edit-preview').innerText(),/Trvalé omezení/)
   assert.doesNotMatch(await page.locator('#edit-preview').innerText(),/Konec nejasný/)
   await page.setViewportSize({width:390,height:844})
+  await page.waitForFunction(()=>{
+    const r=document.querySelector('nav [aria-current="page"]').getBoundingClientRect()
+    return r.left>=0&&r.right<=innerWidth
+  })
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
   await field('Hledat').fill('Test 3')
   await field('Hledat').press('Enter')

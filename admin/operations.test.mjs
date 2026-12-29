@@ -169,7 +169,9 @@ test('browser re-encodes a test raster and binds the private intake, public text
   const author=await server.staff('test_writer')
   const until=end+':00.000Z'
   const records=items.map(({restrictions,...row})=>({...row,proof:grant.evidence,revision:0,expiresAt:until}))
-  const approvals=records.map(i=>({...grant,until,reviewer:'test_checker',id:i.id,sha256:digest(reviewPayload(i))}))
+  // The area's permission expires before the sector and rock.
+  records[0].expiresAt=new Date(Date.parse(until)-1800_000).toISOString()
+  const approvals=records.map(i=>({...grant,until,reviewer:'test_checker',id:i.id,sha256:digest(reviewPayload(i,records))}))
   approvals[2].media=[]
   const store=entries=>writeFileSync(registry,JSON.stringify(entries))
   store(approvals)
@@ -201,11 +203,39 @@ test('browser re-encodes a test raster and binds the private intake, public text
   await consent.check()
   assert.equal(await upload.isDisabled(),true)
   await source.fill(grant.source)
+  assert.equal(await consent.isChecked(),false)
+  assert.equal(await upload.isDisabled(),true)
   await consent.check()
+  assert.equal(await upload.isEnabled(),true)
+  const rockDisplay=page.getByLabel('Zobrazení',{exact:true}).last()
+  const rockVerified=page.getByLabel('Původ a oprávnění').last()
+  await rockDisplay.uncheck()
+  assert.equal(await upload.isDisabled(),true)
+  await rockDisplay.check()
+  await rockVerified.check()
   assert.equal(await upload.isEnabled(),true)
   const png=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1])
   await upload.setInputFiles({name:'qa.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')})
   const preview=page.locator('.sheet img')
+  await preview.waitFor()
+  await rockDisplay.uncheck()
+  assert.equal(await preview.count(),0)
+  await rockDisplay.check()
+  await rockVerified.check()
+  await preview.waitFor()
+  const rockProof=page.getByLabel('Odkaz na doklad').last()
+  await rockProof.fill('')
+  assert.equal(await preview.count(),0)
+  await rockProof.fill(grant.evidence)
+  await rockVerified.check()
+  await preview.waitFor()
+  const refresh=async when=>{
+    await page.clock.setFixedTime(new Date(when))
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  }
+  await refresh(records[0].expiresAt)
+  assert.equal(await preview.count(),0)
+  await refresh(Date.now())
   await preview.waitFor()
   await page.getByLabel('Popis fotografie').fill('QA')
   await evidence.fill('')
@@ -262,7 +292,7 @@ test('browser re-encodes a test raster and binds the private intake, public text
   assert.deepEqual(image.lines[0].points,[[.12,0],[.9,.41]])
   const preflight=JSON.parse(await page.getByLabel('JSON linií').inputValue())
   assert.deepEqual(preflight,[{...image.lines[0],revision:1}])
-  const approval={...approvals[2],sha256:digest(reviewPayload(intake)),intakeSha256:digest(intake),
+  const approval={...approvals[2],sha256:digest(reviewPayload(intake,records)),intakeSha256:digest(intake),
     media:[{...grant,id:image.id,reviewer:'test_checker',until,evidence:proof,sha256:digest(image),
       privacyChecked:true,topoApproved:true,topoAuthentic:true,topoEvidence:'line-evidence',
       topoSha256:digest(preflight)}]}

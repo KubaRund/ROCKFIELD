@@ -187,7 +187,8 @@ export function validate(item) {
   if(['length','height','width'].some(k=>item[k]<0)) throw Error('Rozměry nesmí být záporné.')
   if((item.lat==null)!==(item.lon==null)||Math.abs(item.lat)>90||Math.abs(item.lon)>180) throw Error('Doplňte platnou dvojici souřadnic.')
   for(const r of item.restrictions||[]) {
-    if(!r.text?.trim()||!r.source?.trim()) throw Error('Omezení vyžaduje text a zdroj.')
+    if(!ruleContent(r).trim()||!r.source?.trim()) throw Error('Omezení vyžaduje text a zdroj.')
+    if(duration(r)==='temporary'&&(!r.from||!r.until)) throw Error('Dočasné omezení vyžaduje začátek i konec.')
     if(r.from && r.until && Date.parse(r.from)>=Date.parse(r.until)) throw Error('Neplatné trvání omezení.')
   }
   for(const photo of item.photos||[]) for(const line of photo.lines||[]) {
@@ -270,13 +271,37 @@ export const selectRows = (rows, indexes) => [...new Set(indexes)].map(i=>rows[i
 // v1 has no duration discriminator. Keep the explicit permanent designation
 // visible to every client rather than inferring it from a missing end.
 const permanent = 'Trvalé omezení · '
+// A selected temporary interval stays incomplete until an end has been entered.
+// Keep this editing state out of the transport, versions and approval payloads.
+const temporaryChoices = new WeakSet()
 const unknown = 'Neověřeno'
 const future = 'Budoucí omezení'
 const current = 'Platné omezení'
 
-function duration(rule) {
-  if (rule.until) return 'temporary'
+export function duration(rule) {
+  if (rule.until||temporaryChoices.has(rule)) return 'temporary'
   return rule.text?.startsWith(permanent) ? 'permanent' : 'unknown'
+}
+
+export function ruleContent(rule) {
+  const text=rule.text??''
+  return text.startsWith(permanent)?text.slice(permanent.length):text
+}
+
+export function ruleText(text,mode) {
+  const content=ruleContent({text})
+  return mode==='permanent'?permanent+content:content
+}
+
+export function setDuration(rule,mode) {
+  if(!['unknown','permanent','temporary'].includes(mode))throw Error('Vyberte trvání omezení.')
+  if(mode==='temporary')temporaryChoices.add(rule)
+  else {
+    temporaryChoices.delete(rule)
+    rule.until=null
+  }
+  rule.text=ruleText(rule.text,mode)
+  rule.verified=false
 }
 
 // Reject Date.parse's silent rollover, e.g. 30 February → 2 March.

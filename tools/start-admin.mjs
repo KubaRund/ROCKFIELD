@@ -53,9 +53,13 @@ async function confirmFactor(key){
   finally{process.stderr.write('\x1b[2J\x1b[H\x1b[?1049l')}
 }
 
-async function openBrowser(url,enrolled){
+function announce(url,enrolled){
   if(enrolled)console.log('Ověřovací aplikace je zapnutá. Přihlaste se až dalším kódem.')
   console.log('Správa běží na '+url+'\nOkno nechte otevřené. Ukončení pomocí Ctrl+C.')
+}
+
+async function openBrowser(url,enrolled){
+  announce(url,enrolled)
   if(process.platform!=='win32')return
   const child=spawn(join(process.env.SystemRoot,'explorer.exe'),[url],{
     shell:false,windowsHide:true,stdio:'ignore'
@@ -64,7 +68,21 @@ async function openBrowser(url,enrolled){
   catch{console.log('Otevřete uvedenou adresu v prohlížeči.')}
 }
 
-export async function startAdmin({dbPath=defaultPath(),port=8787,ask=hidden,confirm=confirmFactor,open=openBrowser}={}){
+export function launchOptions(env){
+  const raw=env.RF_PORT??'8787'
+  check(typeof raw==='string'&&/^[1-9]\d{3,4}$/.test(raw)&&Number(raw)>=1024&&Number(raw)<=65535,422,
+    'RF_PORT musí být číslo portu od 1024 do 65535 bez úvodních nul.')
+  return {port:Number(raw),browser:env.RF_NO_BROWSER!=='1'}
+}
+
+export function startupError(error){
+  if(error.code==='EADDRINUSE')return 'Port '+error.port+' je obsazený. Ověřte, zda už správu nemáte spuštěnou v jiném okně.'
+  if(error instanceof ApiError)return error.message
+  return 'Správu se nepodařilo spustit. Zkontrolujte přístup k místní databázi a nastavení serveru.'
+}
+
+export async function startAdmin({dbPath=defaultPath(),port=8787,ask=hidden,confirm=confirmFactor,browser=true,
+  open=browser?openBrowser:announce}={}){
   const server=createServer({dbPath})
   try{
     // Do not open an address merely because another process is already listening on it.
@@ -89,11 +107,9 @@ if(import.meta.main){
     if(!process.stdin.isTTY||!process.stderr.isTTY)
       throw new ApiError(403,'Spusťte v soukromé interaktivní konzoli.')
     console.log('ROCKFIELD · místní správa\nZadané údaje se v konzoli nezobrazují.')
-    await startAdmin()
+    await startAdmin(launchOptions(process.env))
   }catch(error){
-    if(error.code==='EADDRINUSE') console.error('Port 8787 je obsazený. Ověřte, zda už správu nemáte spuštěnou v jiném okně.')
-    else if(error instanceof ApiError)console.error(error.message)
-    else console.error('Správu se nepodařilo spustit. Zkontrolujte přístup k místní databázi a nastavení serveru.')
+    console.error(startupError(error))
     process.exitCode=1
   }
 }

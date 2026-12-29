@@ -1,5 +1,5 @@
 import {isDeepStrictEqual} from 'node:util'
-import {check,now,object,text} from './db.mjs'
+import {ApiError,check,now,object,text} from './db.mjs'
 import {area,records,validate,validId} from './catalog.mjs'
 import {instant} from '../data-quality/time.mjs'
 
@@ -50,6 +50,60 @@ function workingSet(db,username,live) {
     }
   }
   return result
+}
+
+// Include private descendants behind an intermediate published-only parent.
+function dependants(id,saved,live){
+  const rows=[]
+  for(const row of saved.values()){
+    let p=row.item.parentId
+    for(let depth=1;p!=null&&depth<=3;depth++){
+      if(p===id){rows.push({row,depth});break}
+      p=(saved.get(p)?.item??live.get(p)?.data)?.parentId
+    }
+  }
+  return rows.sort((a,b)=>a.depth-b.depth).map(x=>x.row)
+}
+
+// A local ID from a brand-new copy does not establish identity. Require the
+// owner's exact first publication, including evidence, before following it.
+function sameOrigin(db,username,copy,current){
+  if(!current||current.archived||current.data.id!==copy.id||
+      current.data.kind!==copy.kind||current.data.parentId!==copy.parentId)return false
+  if(copy.revision>0)return current.data.revision>=copy.revision
+  const first=db.one(`SELECT data FROM drafts WHERE json_extract(data,'$.status')='published'
+    AND json_extract(data,'$.author')=? AND json_extract(data,'$.item.id')=?
+    AND json_extract(data,'$.item.revision')=0`,username,copy.id)
+  return !!first&&isDeepStrictEqual(JSON.parse(first.data).item,copy)
+}
+
+function reconciliation(db,username,row,saved,live){
+  const {item}=row
+  const current=live.get(item.id)
+  if(!row.stale||item.kind==='route'||!current||current.archived||
+      current.data.revision<=item.revision||!sameOrigin(db,username,item,current))return
+  for(let p=item.parentId,depth=0;p!=null;depth++){
+    const ancestor=live.get(p),local=saved.get(p)
+    if(depth>=3||!ancestor||ancestor.archived||local?.stale||
+       (local&&local.item.parentId!==ancestor.data.parentId))return
+    p=ancestor.data.parentId
+  }
+  const children=dependants(item.id,saved,live)
+  if(!children.length)return
+  // Validate from parent to child on a throwaway map. Even an independently
+  // stale child retains its own version and must be compared separately.
+  const view=new Map(live)
+  view.definitions=live.definitions
+  for(const child of children){
+    const old=live.get(child.item.id)
+    const revision=old?.data.revision??0
+    if(old?.archived||(revision!==child.item.revision&&!sameOrigin(db,username,child.item,old)))return
+    const data={...child.item,revision}
+    try{validate(data,view,false)}
+    catch(error){if(error instanceof ApiError)return;throw error}
+    view.set(data.id,{data,archived:false})
+  }
+  return current.data.revision
 }
 
 function verifyText(item) {
@@ -106,7 +160,13 @@ export function workspace(db,who,method,path,b) {
   const {username}=who
   const live=records(db)
   const saved=workingSet(db,username,live)
-  if(method==='GET'&&path==='/workspace')return {items:[...saved.values()]}
+  if(method==='GET'&&path==='/workspace'){
+    for(const row of saved.values()){
+      const revision=reconciliation(db,username,row,saved,live)
+      if(revision!==undefined)row.reconcileRevision=revision
+    }
+    return {items:[...saved.values()]}
+  }
   const discard=path==='/workspace/remove'
   check(method==='POST'&&(path==='/workspace'||discard),404)
   const id=discard?b?.id:b?.item?.id
@@ -118,11 +178,17 @@ export function workspace(db,who,method,path,b) {
   check((previous?.version??0)===b.version,409,'Pracovní kopie se změnila. Obnovte seznam a ověřte rozdíly.')
 
   if(discard){
-    const dependent=[...saved.values()].some(row=>row.item.parentId===id)
-    check(!dependent||(!previous.stale&&current&&!current.archived),409,
-      'Nejprve vyřešte podřízené pracovní kopie, které nemají vydaného rodiče.')
+    const reconcile=Object.hasOwn(b,'reconcileRevision')
+    if(reconcile){
+      check(Number.isSafeInteger(b.reconcileRevision)&&
+        b.reconcileRevision===reconciliation(db,username,previous,saved,live),409,
+        'Vydaná verze nebo návaznost položek se změnila. Obnovte seznam a porovnejte je znovu.')
+    }else{
+      check(!dependants(id,saved,live).length||(!previous.stale&&current&&!current.archived),409,
+        'Nejprve porovnejte vydaného rodiče a vyřešte návaznost pracovních kopií.')
+    }
     db.run('DELETE FROM owner_workspace WHERE username=? AND id=?',username,id)
-    db.audit(username,'workspace:remove','',String(previous.version))
+    db.audit(username,reconcile?'workspace:reconcile':'workspace:remove','',String(previous.version))
     return {ok:true}
   }
 

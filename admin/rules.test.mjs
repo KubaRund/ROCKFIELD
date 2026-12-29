@@ -1,7 +1,7 @@
 // Isolated synthetic fixtures for automated tests only.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readRule, ruleStatus, rulesSummary } from './form.mjs'
+import { readRule, ruleStatus, rulesSummary, duration, ruleContent, ruleText, setDuration } from './form.mjs'
 
 const now = Date.parse('2026-03-15T12:00:00Z')
 const rule = {
@@ -10,6 +10,24 @@ const rule = {
   checkedAt: '2026-03-10T00:00:00Z', reviewAt: '2026-04-02T00:00:00Z',
   verified: true, conflict: false
 }
+
+test('Výslovná volba trvání zachová obsah, odstraní staré ověření a neodvodí trvalost z prázdného konce',()=>{
+  const edited=structuredClone(rule)
+  setDuration(edited,'permanent')
+  assert.equal(duration(edited),'permanent')
+  assert.equal(edited.verified,false)
+  assert.equal(edited.until,null)
+  assert.equal(ruleContent(edited),rule.text)
+  assert.equal(ruleText(edited.text,'permanent'),edited.text)
+  assert.equal(duration(JSON.parse(JSON.stringify(edited))),'permanent')
+  setDuration(edited,'temporary')
+  assert.equal(edited.text,rule.text)
+  assert.equal(duration(edited),'temporary')
+  assert.throws(()=>readRule(edited,duration(edited),now),/začátek i konec/)
+  setDuration(edited,'unknown')
+  assert.equal(duration(edited),'unknown')
+  assert.equal(ruleStatus(edited,now),'Neověřeno')
+})
 
 test('Pravidlo zahrnuje začátek, nikoli koncovou hranici', () => {
   assert.equal(ruleStatus(rule, now), 'Platné omezení')

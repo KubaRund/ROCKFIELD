@@ -1,4 +1,4 @@
-import {reviewGroups,reviewPayload,reviewPreview,exportable,exportText} from './form.mjs'
+import {reviewGroups,reviewPayload,reviewPreview,exportable,exportText,duration,ruleContent,ruleText,setDuration} from './form.mjs'
 import {definitionRequest,itemArea,conversionRequest} from './form.mjs'
 import {client,actions,permits,packageRequest,roleChange,reportChange,parseCSV,readCSV,mapHeaders,reviewRows,selectedItems,states,labels} from './api.mjs'
 import {esc as e,changed,validateSubmission,fromHistory,reviewImage,mediaPayload,preflight,locatePoint,editLine,sanitized,rulesSummary,branch,matches,numeric} from './form.mjs'
@@ -406,8 +406,15 @@ function workControls(i,previous){
    await send('/workspace',{item:body,version:editVersion,reason},'workspace')
    notify('Uloženo v pracovním katalogu. Změnu vidíte jen vy.')
  }
+ const canReconcile=Number.isSafeInteger(saved?.reconcileRevision)&&saved.reconcileRevision===previous?.revision
  const remove=()=>{
    if(!permit())return
+   if(canReconcile){
+     if(!confirm('Porovnali jste obě verze? Pracovní kopii této položky nahradí vydaná verze. Vaše rozpracované podřízené položky zůstanou uložené.'))return
+     const reason=prompt('Důvod převzetí vydané verze')
+     if(reason?.trim())return send('/workspace/remove',{id:i.id,version:editVersion,reason,reconcileRevision:saved.reconcileRevision})
+     return
+   }
    const reason=prompt('Odstranit pouze vaši pracovní kopii? Uveďte důvod. Vydaná verze i předané návrhy zůstanou beze změny.')
    if(reason?.trim())return send('/workspace/remove',{id:i.id,version:editVersion,reason})
  }
@@ -438,7 +445,9 @@ function workControls(i,previous){
    else if(!saved.stale&&!saved.published)controls+=blocked?
      empty('Před vytvořením návrhu vydejte nadřazené položky od oblasti dolů.'):
      btn('Vytvořit návrh pro redakci',promote)
-   controls+=btn('Odstranit pracovní kopii',remove,'danger')
+   if(canReconcile)controls+=btn('Převzít vydanou verzi a zachovat potomky',remove,'primary')
+   else if(!saved.stale||!state.workItems.some(r=>r.parentId===i.id&&personal(r.id)))
+     controls+=btn('Odstranit pracovní kopii',remove,'danger')
  }
  return '<div class="workspace-actions">'+controls+'</div>'
 }
@@ -447,7 +456,9 @@ function workHeader(i,previous){
  const add={area:'Přidat sektor',sector:'Přidat skálu',rock:'Přidat cestu',route:'Přidat další cestu'}
  return '<div class="soft stack">'+
    row(badge(saved||previous?workStatus(saved):'Nová položka'),saved?'Uloženo · '+date(saved.updatedAt):'')+
-   (saved?.stale?note('Vydaná verze nebo nadřazený objekt se změnil. Porovnejte rozdíly. Kopii lze odebrat po vyřešení podřízených kopií.'):
+   (saved?.stale?note(saved.reconcileRevision!=null&&saved.reconcileRevision===previous?.revision?
+     'Porovnejte svou kopii s vydanou verzí '+e(previous.revision)+'. Převzetí odstraní úpravy jen v této kopii. Rozpracované položky pod ní zůstanou zachované.':
+     'Změnila se vydaná verze nebo nadřazená položka. Nejdříve porovnejte změny od oblasti směrem k cestě. Při nejasné vazbě nelze podřízené kopie automaticky přesunout.'):
    saved?.published?empty('Kopie už byla vydána. Před další úpravou ji odeberte.'):
    empty('Pracovní kopii vidíte jen vy. Zadejte pouze doložené údaje. Co neznáte, nechte prázdné.'))+
    (saved?.hasMedia||previous?.photos?.length?empty('Snímky se nekopírují. Jejich úpravy patří do sekce Fotky a topo.'):'')+
@@ -481,8 +492,15 @@ function catalogTree(active){
    (inWorkspace()?btn('Založit oblast',()=>create(true)):'')+
    '<div class="tree">'+(tree(null)||empty(q?'Nenalezeno.':'Zatím bez položek.'))+'</div>'+archive)
 }
+function invalidateCheck(obj,el){
+ obj.verified=false
+ const check=el.closest('[data-verified-group]')?.querySelector('[data-verification]')
+ if(check)check.checked=false
+}
 function field(obj,key,title=label[key],type='text'){
- const val=obj[key]
+ const rule=record?.restrictions?.includes(obj)
+ const scopedCheck=rule||record?.attributes?.includes(obj)
+ const val=rule&&key==='text'?ruleContent(obj):obj[key]
  const time=type==='datetime-local'
  const checkbox=type==='checkbox'
  const updater=el=>{
@@ -500,14 +518,22 @@ function field(obj,key,title=label[key],type='text'){
      }
      obj.parentId=next;dirty=true;render();return
    }
-   obj[key]=next
+   if(scopedCheck&&key!=='verified')invalidateCheck(obj,el)
+   if(rule&&key==='verified'&&next&&(obj.conflict||duration(obj)==='unknown')){
+     el.checked=false
+     throw Error('Nejdříve vyřešte případný rozpor a doložte trvání omezení.')
+   }
+   if(rule&&key==='until'&&!next)setDuration(obj,'temporary')
+   obj[key]=rule&&key==='text'?ruleText(next,duration(obj)):next
    dirty=true
+   if(page==='topo')refreshPhotoPermissions()
+   if(scopedCheck&&$('#edit-preview'))$('#edit-preview').innerHTML=preview(record)
    $('#intake')?.replaceChildren()
    $('#conversion')?.replaceChildren()
  }
  const required=obj===record&&(['name','source','verified','proof','checkedAt','parentId'].includes(key)||
    key==='expiresAt'&&restricted()&&!inWorkspace())||obj===record?.rights&&key==='online'
- const binding=bind(updater,'input')+(required?' required':'')
+ const binding=bind(updater,'input')+(required?' required':'')+(scopedCheck&&key==='verified'?' data-verification':'')
  if(checkbox)return '<label><input type="checkbox" '+binding+(val?' checked':'')+'>'+title+'</label>'
  if(type==='textarea')return '<label>'+title+'<textarea rows="3" '+binding+'>'+e(val)+'</textarea></label>'
  if(typeof type==='object')return '<label>'+title+'<select '+binding+'>'+opt(type,val)+'</select></label>'
@@ -744,10 +770,11 @@ function additionalFields(i){
    const value=d.type==='multi'?'<fieldset><legend>'+title+'</legend>'+d.choices.map(v=>
      '<label><input type="checkbox" '+(a.value.includes(v)?'checked':'')+' '+bind(el=>{
        a.value=el.checked?[...a.value,v]:a.value.filter(x=>x!==v)
+       invalidateCheck(a,el)
        dirty=true;$('#intake')?.replaceChildren();$('#conversion')?.replaceChildren()
      },'change')+'>'+e(v)+'</label>').join('')+'</fieldset>':
      field(a,'value',title,d.type==='choice'?{'':'Bez údaje',...Object.fromEntries(d.choices.map(v=>[v,v]))}:d.type==='link'?'url':d.type)
-   return '<div class="soft stack">'+value+field(a,'source','Citace údaje · shodná s položkou')+
+   return '<div class="soft stack" data-verified-group>'+value+field(a,'source','Citace údaje · shodná s položkou')+
      field(a,'checkedAt','Datum kontroly údaje','datetime-local')+field(a,'verified','Hodnota ověřena','checkbox')+
      btn('Odebrat údaj',()=>remove(a),'danger')+convert+'</div>'
  }).join('')
@@ -780,9 +807,18 @@ function formFields(i){
  <details><summary>Přístup, nástup a sestup</summary>${['access','approach','descent'].map(k=>field(i,k,label[k],'textarea')).join('')}</details>`
 }
 function rules(i){
- return (i.restrictions||[]).map((r,n)=>`<section class="soft stack"><h3>Omezení ${n+1}</h3>
+ const change=(r,el)=>{
+   if(r.until&&el.value!=='temporary'&&!confirm('Změnou trvání odeberete datum konce. Pokračovat?')){
+     el.value=duration(r);return
+   }
+   setDuration(r,el.value)
+   dirty=true;render()
+ }
+ return (i.restrictions||[]).map((r,n)=>`<section class="soft stack" data-verified-group><h3>Omezení ${n+1}</h3>
+ <label>Trvání omezení<select ${bind(el=>change(r,el),'change')}>${opt({unknown:'Neurčeno',temporary:'Dočasné',permanent:'Trvalé'},duration(r))}</select></label>
+ ${duration(r)==='unknown'?empty('Bez doloženého trvání zůstane pravidlo neověřené.'):''}
  ${field(r,'text','Obsah a rozsah pravidla','textarea')}${field(r,'source')}
- <div class="grid">${Object.entries({from:'Platí od',until:'Končí v',checkedAt:'Ověřeno',reviewAt:'Další kontrola'}).map(([k,t])=>field(r,k,t,'datetime-local')).join('')}</div>
+ <div class="grid">${Object.entries({from:'Platí od',...(duration(r)==='temporary'?{until:'Končí v'}:{}),checkedAt:'Ověřeno',reviewAt:'Další kontrola'}).map(([k,t])=>field(r,k,t,'datetime-local')).join('')}</div>
  ${field(r,'verified','Ověřeno podle podkladu','checkbox')}${field(r,'conflict','Rozpor mezi zdroji','checkbox')}
  ${btn('Odebrat pravidlo',()=>{if(confirm('Odebrat pravidlo v tomto návrhu?')){i.restrictions.splice(n,1);dirty=true;render()}},'danger')}</section>`).join('')+
  btn('＋ Přidat omezení',()=>{(i.restrictions??=[]).push({text:'',source:'',verified:false,conflict:false});dirty=true;render()})
@@ -791,7 +827,7 @@ function preview(i){
  const summary=rulesSummary(i.restrictions,Date.now(),navigator.onLine&&(!i.expiresAt||Date.parse(i.expiresAt)>Date.now()))
  return '<div class="preview"><div class="cap">Náhled průvodce</div><h3>'+e(i.name)+'</h3>'+
  note('Přístup neověřen. Posuďte pravidla všech úrovní.')+
- summary.entries.map(({rule:r,status,conflict})=>'<div class="soft">'+badge(status)+(conflict?' · Rozpor':'')+'<p>'+e(r.text)+'</p><small>'+e(r.source)+' · Od '+date(r.from)+' · '+(r.until?'Do '+date(r.until):'Konec nejasný')+' · Kontrola do '+date(r.reviewAt)+'</small></div>').join('')+
+ summary.entries.map(({rule:r,status,conflict})=>'<div class="soft">'+badge(status)+(conflict?' · Rozpor':'')+'<p>'+e(ruleContent(r))+'</p><small>'+e(r.source)+' · Od '+date(r.from)+' · '+(duration(r)==='permanent'?'Trvalé omezení':r.until?'Do '+date(r.until):'Konec nejasný')+' · Kontrola do '+date(r.reviewAt)+'</small></div>').join('')+
  (i.kind==='route'?row('Obtížnost',e(i.grade||'Bez údaje')+' '+e(i.scale||''))+row('Jištění',e(i.protection||'Bez údaje'))+row('Délka',i.length!=null?e(i.length)+' m':'Bez údaje'):'')+
  (i.attributes||[]).map(a=>row(e(a.definition.label),e(Array.isArray(a.value)?a.value.join(', '):a.value)+' '+e(a.definition.unit))).join('')+
  '<small>'+e(i.source)+'<br>Kontrola · '+date(i.checkedAt)+'</small></div>'
@@ -836,7 +872,7 @@ async function showConversion(i,request){
 function catalog(){
  if(page==='topo'&&!can('media'))return panel('Fotky a topo',note('Příjem snímků a top není povolen. Registr schvaluje pouze textová data nebo chybí oprávnění k úpravám.'))
  const active=page==='topo'?filtered().filter(i=>i.kind==='rock'):filtered()
- if((page==='topo'&&record?.kind!=='rock')||(!dirty&&q&&record?.revision&&item(record.id)&&!active.includes(item(record.id))))replace(active[0])
+ if((page==='topo'&&record?.kind!=='rock')||(!dirty&&q&&record?.revision&&item(record.id)&&!active.some(r=>r.id===record.id)))replace(active[0])
  const left=catalogTree(active)
  const i=record
  if(!i&&inWorkspace())return '<div class="cols">'+left+(q?panel('Žádná shoda',empty('Zkuste jiný název, ID nebo zdroj.')):panel('Začněte vlastní oblastí',empty('Zvolte Založit oblast. Po uložení můžete rovnou přidat její sektory, skály a cesty.')))+'</div>'
@@ -845,7 +881,7 @@ function catalog(){
  const saved=inWorkspace()?personal(i.id):null
  if(saved?.stale||saved?.published)return '<div class="triple">'+left+panel(e(i.name),
    '<div class="stack">'+workHeader(i,previous)+workControls(i,previous)+'</div>')+
-   panel('Rozdíly',differences(previous,i))+'</div>'
+   panel('Rozdíly',differences(previous&&{...previous,photos:undefined},i,undefined,['Vydaná verze','Moje kopie']))+'</div>'
  const validate=()=>{
    if(i.photos?.length&&!can('media'))throw Error('Chybí oprávnění ke zpracování příloh.')
    validateSubmission(i,state.items,restricted())
@@ -876,19 +912,34 @@ function catalog(){
  ${!inWorkspace()&&editor()&&restricted()&&i.photos?.length?btn('Zobrazit podklad pro registr',()=>{validate();return showIntake(i)})+'<div id="intake"></div>':''}
  ${exchanging?note('Zadejte novou hodnotu podle podkladu a znovu ověřte zdroj, doklad a čas kontroly. Ostatní změny patří do samostatného návrhu.')+'<div id="conversion"></div>':''}
  ${editor()?'<div class="tools save">'+btn('Náhled změn',render)+workControls(i,previous)+(inWorkspace()?'':btn(exchanging?'Náhled převodu':'Uložit návrh',save,'primary'))+'</div>':empty('Můžete prohlížet, ale nemáte oprávnění k úpravám.')}</div>`
- return '<div class="triple">'+left+panel(e(i.name||'Nová položka'),body)+'<div class="stack">'+panel('Před vydáním',preview(i))+
+ return '<div class="triple">'+left+panel(e(i.name||'Nová položka'),body)+'<div class="stack">'+panel('Před vydáním','<div id="edit-preview">'+preview(i)+'</div>')+
  panel('Rozdíly',differences(previous,i))+ '</div></div>'
 }
-function differences(before,i,live){
+function differences(before,i,live,[oldTitle,newTitle]=['Výchozí','Nově']){
  const show=v=>v==null?'Bez údaje':typeof v==='object'?e(JSON.stringify(v,(k,val)=>k==='src'?'[obraz]':val)):e(v)
- return list(changed(before,i).map(k=>'<div><strong>'+e(label[k]||k)+'</strong><p>Výchozí · '+show(before?.[k])+'</p>'+
- (live&&live.revision!==i.revision?'<p>Nyní · '+show(live[k])+'</p>':'')+'<p>Nově · '+show(i[k])+'</p></div>'))
+ return list(changed(before,i).map(k=>'<div><strong>'+e(label[k]||k)+'</strong><p>'+oldTitle+' · '+show(before?.[k])+'</p>'+
+ (live&&live.revision!==i.revision?'<p>Nyní · '+show(live[k])+'</p>':'')+'<p>'+newTitle+' · '+show(i[k])+'</p></div>'))
 }
 
 const photoLicenses={'':'Vyberte licenci','CC0-1.0':'CC0-1.0','CC-BY-4.0':'CC-BY-4.0'}
+function photoScopePermitted(rock){
+ const now=Date.now()
+ const valid=i=>i?.demo===false&&i.verified===true&&i.rights?.online===true&&
+   i.proof?.trim()&&i.source?.trim()&&Date.parse(i.checkedAt)<=now&&
+   (i.expiresAt?Date.parse(i.expiresAt)>now:!restricted())
+ // Editing the local expiry or rights cannot revive a lapsed published grant.
+ if(!can('media')||!valid(item(rock.id)))return false
+ let node=rock
+ for(const kind of ['rock','sector','area']){
+   if(node?.kind!==kind||!valid(node))return false
+   if(kind==='area')return node.parentId==null
+   node=item(node.parentId)
+ }
+ return false
+}
 function photoPermitted(i,p){
  const parts=p.source?.split(' · ')||[]
- if(!i.rights?.online||i.expiresAt&&!(Date.parse(i.expiresAt)>Date.now())||
+ if(!photoScopePermitted(i)||Object.keys(rights).some(k=>p.rights?.[k]&&!i.rights[k])||
     !p.verified||!p.rights?.online||!p.proof?.trim()||!p.author?.trim()||
     !p.license||!Object.hasOwn(photoLicenses,p.license)||!parts.includes(p.license)||!parts.includes(p.author))return false
  if(/\b(demo|synthetic|fixture)\b|syntetick|smyšlen/i.test(p.source))return false
@@ -905,6 +956,16 @@ function photoInfo(form){
    proof:data.get('proof').trim(),verified:data.has('verified'),
    rights:Object.fromEntries(Object.keys(rights).map(k=>[k,data.has(k)]))}
 }
+function refreshPhotoPermissions(){
+ if(page!=='topo'||!record||!state)return
+ const upload=$('#upload')
+ if(upload)upload.disabled=!photoPermitted(record,photoInfo(upload.form))
+ const box=$('#photo-editor'),p=record.photos?.[photo]
+ if(!box||!p)return
+ const visible=photoPermitted(record,p)&&/^data:image\/(png|jpeg);base64,/.test(p.src)
+ if(!visible)$('#intake')?.replaceChildren()
+ if(visible!==!!box.querySelector('img'))box.innerHTML=photoEditor(record,p)
+}
 async function addPhoto(i,el){
  const file=el.files[0]
  if(!file)return
@@ -917,20 +978,21 @@ async function addPhoto(i,el){
  dirty=true;line=0;undo=[];render()
 }
 function photoForm(i,p){
+ let previous=p
  const update=form=>{
    const next=photoInfo(form)
+   if(previous&&(
+      ['author','license','source','proof'].some(k=>next[k]!==previous[k])||
+      Object.keys(rights).some(k=>next.rights[k]!==previous.rights[k]))){
+     next.verified=false;form.elements.verified.checked=false
+   }
+   previous=next
    if(p){
-     const before=photoPermitted(i,p)
-     if(['author','license','source','proof'].some(k=>next[k]!==p[k])||!next.rights.online){
-       next.verified=false;form.elements.verified.checked=false
-     }
      Object.assign(p,next)
      dirty=true
      $('#intake')?.replaceChildren()
-     if(before!==photoPermitted(i,p)){
-       $('#photo-editor').innerHTML=photoEditor(i,p)
-     }
-   }else form.elements.upload.disabled=!photoPermitted(i,next)
+   }
+   refreshPhotoPermissions()
  }
  return `<form class="stack soft" ${bind(update,'input')} ${bind(()=>{},'submit')}>
  <h3>${p?'Původ a práva snímku':'Přidat fotografii'}</h3>
@@ -956,7 +1018,7 @@ function topo(i){
 }
 function photoEditor(i,p){
  if(!photoPermitted(i,p)||!/^data:image\/(png|jpeg);base64,/.test(p.src))
-   return note('Náhled je pozastavený. Zkontrolujte doklad, citaci, oprávnění ke snímku a platnost skály.')
+   return note('Náhled je pozastavený. Ověřte doklad a práva snímku i platnost skály, sektoru a oblasti.')
  const routes=state.items.filter(r=>r.kind==='route'&&r.parentId===i.id&&(!r.expiresAt||Date.parse(r.expiresAt)>Date.now()))
  const change=fn=>{undo.push(structuredClone(p.lines));fn();dirty=true;render()}
  const active=(p.lines??=[])[line]
@@ -1772,4 +1834,6 @@ for(const type of ['click','submit','change','input']){
  })
 }
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue=true}})
+document.addEventListener('visibilitychange',refreshPhotoPermissions)
+setInterval(()=>{if(page==='topo')refreshPhotoPermissions()},1000)
 login()

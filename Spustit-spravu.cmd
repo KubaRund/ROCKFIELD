@@ -7,9 +7,6 @@ if defined runtime call :validate
 if defined runtime goto ready
 if exist "%ProgramFiles%\nodejs\node.exe" set "runtime=%ProgramFiles%\nodejs\node.exe"
 if defined runtime call :validate
-if defined runtime goto ready
-if exist "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe" set "runtime=%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe"
-if defined runtime call :validate
 if not defined runtime goto missing
 :ready
 "%runtime%" --disable-warning=ExperimentalWarning tools\start-admin.mjs

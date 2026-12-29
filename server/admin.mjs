@@ -131,6 +131,10 @@ export function administration(db,who,method,path,b,test) {
     if(old)check(inScope(old.data),403)
     validate(item,map,test)
     check(inScope(item),403)
+    // Omitted photos may simply have been withheld from the editor. Only
+    // an explicit gallery (including [] for deliberate removal) replaces it.
+    if(old&&!old.archived&&old.data.photos?.length)check(Array.isArray(item.photos),422,
+      'Položka obsahuje nezobrazené přílohy. Obnovte oprávnění nebo uložte text do pracovního katalogu.')
     const id=randomUUID()
     const conversion=consumeConversion(db,who,old,item,b.conversion)
     const d={id,item,before:old?.data??null,author:username,reason:b.reason,conversion,

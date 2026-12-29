@@ -117,6 +117,79 @@ test('releasing each parent permits clean removal, concurrent changes and archiv
   assert.equal((await client()('/sync')).items.length,3)
 })
 
+test('explicit, versioned reconciliation keeps the private branch after a later publication',async t=>{
+  const {staff,client}=await setup(t,[])
+  const write=(await staff('author')).call,other=(await staff('review')).call
+  for(const item of [A,S,R,C])await save(write,item)
+  const initial=await rows(write)
+  const version=initial[0].version
+  const request={id:A.id,version,reason,reconcileRevision:2}
+  await publish(write,other,A)
+  await publish(other,write,{...A,revision:1,name:'A2'})
+  const changed=await rows(write)
+  assert.ok(changed.every(r=>r.stale))
+  assert.equal(changed[0].reconcileRevision,2)
+  assert.ok(changed.slice(1).every(r=>!r.reconcileRevision))
+  await remove(write,A.id,version,409)
+  await write('/workspace/remove',{...request,version:version+1},409)
+  await other('/workspace/remove',request,404)
+  await publish(other,write,{...A,revision:2,name:'A3'})
+  await write('/workspace/remove',request,409)
+  assert.equal((await row(write,A.id)).reconcileRevision,3)
+  const before=await client()('/sync')
+  await write('/workspace/remove',{...request,reconcileRevision:3})
+  assert.deepEqual(await rows(write),initial.slice(1))
+  assert.deepEqual(await client()('/sync'),before)
+  for(const {item,version} of initial.slice(1))
+    await save(write,{...item,description:'Test'},version)
+  assert.equal((await rows(write)).length,3)
+  assert.ok((await write('/state')).audit.some(a=>a.action==='workspace:reconcile'))
+})
+
+test('reconciliation cannot guess a collision, revive an archive or change parentage',async t=>{
+  const {staff}=await setup(t,[])
+  const write=(await staff('author')).call,other=(await staff('review')).call
+  const blocked=async(id,reconcileRevision)=>{
+    const saved=await row(write,id)
+    assert.ok(saved.stale)
+    assert.equal(saved.reconcileRevision,undefined)
+    await write('/workspace/remove',{id,version:saved.version,reason,reconcileRevision},409)
+    assert.deepEqual(await row(write,id),saved)
+  }
+  for(const item of [A,S])await save(write,item)
+  await publish(other,write,{...A,name:'Unrelated'})
+  await publish(other,write,{...A,revision:1,name:'Unrelated 2'})
+  await blocked('A',2)
+  await remove(write,S.id,(await row(write,S.id)).version)
+  await remove(write,A.id,(await row(write,A.id)).version)
+  for(const item of [S,{...S,id:'S2'},R])await publish(write,other,item)
+  await save(write,{...R,revision:1,description:'Test'})
+  await save(write,C)
+  await publish(other,write,{...R,revision:1,parentId:'S2'})
+  await blocked('R',2)
+  await other('/archive',{id:R.id,revision:2,reason})
+  await blocked('R',3)
+  assert.deepEqual((await row(write,C.id)).item,C)
+})
+
+test('a later child collision invalidates the comparison even through a published-only sector',async t=>{
+  const {staff}=await setup(t,[])
+  const write=(await staff('author')).call,other=(await staff('review')).call
+  for(const item of [A,S])await publish(write,other,item)
+  const {version}=await save(write,{...A,revision:1,description:'Test'})
+  await save(write,R)
+  await save(write,C)
+  await publish(other,write,{...A,revision:1,name:'A2'})
+  const {reconcileRevision}=await row(write,A.id)
+  assert.equal(reconcileRevision,2)
+  await remove(write,A.id,version,409)
+  await publish(other,write,{...R,name:'Unrelated'})
+  const before=await rows(write)
+  assert.equal((await row(write,A.id)).reconcileRevision,undefined)
+  await write('/workspace/remove',{id:A.id,version,reconcileRevision,reason},409)
+  assert.deepEqual(await rows(write),before)
+})
+
 test('attached media remains live-only and cannot be changed through private text edits',async t=>{
   const {staff,dbPath}=await setup(t,[])
   const a=(await staff('writer')).call,b=(await staff('checker')).call

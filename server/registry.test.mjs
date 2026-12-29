@@ -315,6 +315,11 @@ test('verified media is delivered on request only, bound to offline hash, revoke
   assert.deepEqual(revoked.offline.sync.items,[])
   await get('/items/r',undefined,404)
   assert.ok(!JSON.stringify(await a('/state')).includes(photo.src))
+  const hidden=(await a('/state')).items.find(entry=>entry.id==='r')
+  assert.equal(hidden.photos,undefined)
+  await a('/drafts',{item:{...hidden,description:'Test'},reason:'text only'},422)
+  await a('/drafts',{item:{...hidden,photos:null},reason:'no implied removal'},422)
+  assert.equal((await a('/state')).drafts[0].id,draft.id)
 })
 
 test('a replaced grant cannot release an earlier approved draft',async t=>{

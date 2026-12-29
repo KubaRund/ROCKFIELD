@@ -6,6 +6,10 @@ ROCKFIELD je nezávislý český lezecký průvodce ve vývoji. Soukromý deník
 
 > **Katalog začíná prázdný.** V instalaci nejsou lokality, souřadnice, snímky ani nákresy. Vydání vyžaduje samostatné doložení původu a oprávnění včetně kontroly každého snímku a zákresu. Aplikace neposkytuje navigaci ani potvrzení bezpečnosti nebo přístupu.
 
+## Správa katalogu ve Windows
+
+Otevřete [Spustit-spravu.cmd](Spustit-spravu.cmd) a postupujte podle [návodu k prvnímu přihlášení](docs/spusteni-spravy.md). V přehledu zvolte **Založit oblast**. V [pracovním katalogu](docs/admin-use.md) připravíte všechny čtyři úrovně i bez veřejného vydání. Pracovní kopie jsou přístupné pouze pod vaším účtem.
+
 ## Vyzkoušení na počítači
 
 V kořeni projektu s Node.js 24 spusťte `node server/main.mjs`. Otevřete [průvodce](http://127.0.0.1:8787/) nebo [administraci](http://127.0.0.1:8787/admin/). V průvodci si můžete rovnou zkusit vytvořit a upravit zápis v deníku. Pro redakci je třeba samostatné místní přihlášení.

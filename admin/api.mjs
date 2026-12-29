@@ -6,12 +6,12 @@ export function actions(user,draft){
   if(['owner','publisher'].includes(user.role)&&draft.status==='approved')return ['publish']
   return []
 }
-export function client(token,host=''){
+export function client(token,host='',session){
   return async (path,body,method=body?'POST':'GET')=>{
     const headers={'Content-Type':'application/json'}
     if(token) headers.Authorization='Bearer '+token
     const response=await fetch(host+'/api/v1/admin'+path,{method,headers,body:JSON.stringify(body),
-      cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(30000)})
+      cache:'no-store',redirect:'error',credentials:'omit',signal:session?AbortSignal.any([session,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000)})
     const data=await response.json()
     if(!response.ok) throw Object.assign(Error(data.error||'Operace se nezdařila.'),{status:response.status})
     return data

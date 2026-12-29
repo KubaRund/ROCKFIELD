@@ -70,7 +70,13 @@ hr{margin:12px 0;border:none;border-top:1px solid var(--line)}
 #shell:has(.login){display:grid;grid-template-columns:1fr;min-height:100dvh;place-items:center;padding:20px}
 .login{max-width:470px;width:100%;padding:0;overflow:hidden}
 .login form{padding:30px}
-.hero{background:var(--ink);color:white;padding:24px 24px 0}
+.hero{background:var(--ink);color:white;padding:24px}
+.workspace-card{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+.workspace-card>div{flex:1 1 270px}
+.workspace-card h2{margin-bottom:6px}
+.tree .working{font-size:12px;display:block;color:var(--green)}
+.tree .conflict{color:#932f24}
+.workspace-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .hero .land{display:block;width:100%;margin-top:12px}
 .frame{overflow:auto;background:#edf2ed;border-radius:8px;max-height:64vh}
 .frame .sheet{position:relative}
@@ -98,7 +104,6 @@ main{padding:18px 12px 80px}
 header input{flex:1;min-width:150px}
 header select{width:auto}
 .tree{max-height:28vh}
-.tools.save{position:sticky;bottom:0;background:white;padding:10px 0;border-top:1px solid var(--line)}
-main:has(:focus-visible) .tools.save{position:static}
+.tools.save{padding:10px 0;border-top:1px solid var(--line)}
 body{font-size:16px}
 }

@@ -4,6 +4,7 @@ import {check,ApiError,object,openDB} from './db.mjs'
 import {login,authorize} from './auth.mjs'
 import {administration} from './admin.mjs'
 import {guardFieldRequest,filterFieldState} from './field-access.mjs'
+import {workspace,verifyWorkspaceDraft,linkWorkspaceDraft} from './workspace.mjs'
 import {guide,initialize} from './catalog.mjs'
 import {personal} from './private.mjs'
 import {security} from './auth.mjs'
@@ -72,6 +73,13 @@ function route(db,req,url,b,test,registry,restricted) {
   if(staff&&path.startsWith('/security'))return security(db,who,method,path,b)
   if(staff){
     guardFieldRequest(db,who,method,path,b)
+    if(path==='/workspace'||path==='/workspace/remove')return workspace(db,who,method,path,b)
+    let promotion
+    if(method==='POST'&&path==='/drafts'&&b?.workspaceVersion!==undefined){
+      promotion={version:b.workspaceVersion,draftId:verifyWorkspaceDraft(db,who,b)}
+      const {workspaceVersion,...draft}=b
+      b=draft
+    }
     if(method==='POST'&&(path==='/definitions/batch/preview'||path==='/definitions/batch')){
       check(who.role==='owner',403)
       if(restricted)check(currentRelease(db,registry,new Date().toISOString()),403,'Nejdříve ověřte vydání v registru.')
@@ -85,7 +93,9 @@ function route(db,req,url,b,test,registry,restricted) {
       if(['/import','/export'].includes(path))authorizeTransfer(db,who,path,b,registry)
       if(path==='/drafts')authorizeMedia(db,who,b.item,registry)
     }
+    if(promotion?.draftId)return {ok:true,id:promotion.draftId}
     const result=administration(db,who,method,path,b,test)
+    if(promotion)linkWorkspaceDraft(db,promotion.version,result.id)
     if(path==='/state'){
       Object.assign(result,{restricted,capabilities:capabilities(who,registry,restricted)})
       if(restricted&&who.role==='moderator'){

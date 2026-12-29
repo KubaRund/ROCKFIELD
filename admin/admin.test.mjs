@@ -3,6 +3,13 @@ import assert from 'node:assert/strict'
 import * as form from './form.mjs'
 import * as api from './api.mjs'
 
+test('a closed admin session cancels requests before any workspace data can be returned',async()=>{
+ const session=new AbortController()
+ const call=api.client(undefined,'http://127.0.0.1',session.signal)
+ session.abort()
+ await assert.rejects(call('/workspace'),{name:'AbortError'})
+})
+
 test('workflow separates author, editor and publisher permissions',()=>{
  const draft={author:'zdroj',status:'submitted'}
  assert.deepEqual(api.actions({username:'zdroj',role:'owner'},draft),[])
